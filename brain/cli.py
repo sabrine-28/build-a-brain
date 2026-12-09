@@ -140,7 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title", help="name shown on the site (default: the name)")
     p.add_argument("--repo", action="append", help="wiki or repository to import (repeatable)")
     p.add_argument("--application", action="append",
-                   help="docs of software you use, imported under Applications (repeatable)")
+                   help="software whose docs/ folder is imported under Applications (repeatable)")
     p.add_argument("--source", action="append", help="local folder or file to import (repeatable)")
     p.add_argument("--database", action="append", metavar="aiida:PROFILE",
                    help="AiiDA profile whose results fill the Datasets page (repeatable)")

@@ -109,7 +109,7 @@ def fetch(brain: Brain, source: dict) -> Snapshot:
 def _subfolder(files: dict[str, bytes], source: dict) -> dict[str, bytes]:
     """Only the files under the source's `path` (e.g. docs), relative to it."""
     sub = str(source.get("path") or "").strip("/")
-    if not sub:
+    if sub in ("", "."):
         return files
     out = {k[len(sub) + 1:]: v for k, v in files.items() if k.startswith(sub + "/")}
     if not out:
@@ -240,7 +240,10 @@ def sha(data: bytes) -> str:
 
 def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = None,
         label: str | None = None, branch: str | None = None, wiki_urls: list[str] | None = None,
-        path: str | None = None, dry_run: bool = False) -> str:
+        path: str | None = None, docs_first: bool = False, dry_run: bool = False) -> str:
+    """Import a source into a new vault folder. With docs_first (applications), a
+    repository that has a docs/ folder is imported from there unless `path` is given;
+    path "." imports the whole repository."""
     sid = sid or default_id(url)
     folder = folder or default_folder(url)
     if brain.source(sid):
@@ -270,6 +273,9 @@ def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = 
     if urls:
         source["wiki_urls"] = urls
     snapshot = fetch(brain, source)
+    if docs_first and not path and any(k.startswith("docs/") and k.endswith(".md") for k in snapshot.files):
+        source["path"] = "docs"  # software: its documentation, not the whole repository
+        snapshot = Snapshot(snapshot.commit, _subfolder(snapshot.files, source))
     plan = plan_import(snapshot, source)
     pages = sum(p.endswith(".md") for p in plan.files)
     summary = (f"{sid}: {pages} pages and {len(plan.files) - pages} files from {url} "
