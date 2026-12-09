@@ -110,6 +110,55 @@ brain sync
 
 Others clone it and run `brain sync` whenever they want to share and receive changes.
 
+## Publish the site
+
+`brain site --serve` shows the site on your own computer. To publish it permanently with
+GitLab Pages, rebuilt after every push, each brain needs two things: a CI file and a
+runner (the program that runs CI jobs for that GitLab project). Every brain can have its
+own runner, so it depends on nothing else.
+
+**1. The CI file.** `brain build --site <address>` writes `.gitlab-ci.yml`. For a brain
+made another way, run `brain site --ci <address>` in it, then `brain sync`. The address
+is the brain's GitLab Pages address (GitLab shows it under Deploy → Pages after the first
+pipeline; until then any placeholder works).
+
+**2. A runner, once per brain.** GitLab hands out runner tokens only in its web pages, so
+this step is manual:
+
+1. In the brain's GitLab project: Settings → CI/CD → Runners → **New project runner**.
+   Tick **Run untagged jobs** (or give it a tag and set `brain config runner_tag <tag>`
+   before building), create it, and copy the token GitLab shows.
+2. On a machine that stays on (a workstation or server), install
+   [GitLab Runner](https://docs.gitlab.com/runner/install/) and register the runner
+   with one of these:
+
+   ```bash
+   # shell: runs `brain site` with the build-a-brain and Node 22 installed on that machine
+   gitlab-runner register --non-interactive --url https://gitlab.example.com \
+     --token <token> --executor shell
+
+   # docker: each job starts from node:22 and installs build-a-brain itself
+   gitlab-runner register --non-interactive --url https://gitlab.example.com \
+     --token <token> --executor docker --docker-image node:22
+   ```
+
+   | | Shell | Docker |
+   |---|---|---|
+   | The machine needs | build-a-brain and Node 22, usable by the runner's user (check with `sudo -u gitlab-runner brain --help`), on Linux or macOS | Docker |
+   | Each job installs | nothing | build-a-brain (from `BUILD_A_BRAIN` in `.gitlab-ci.yml`) and Quartz's packages |
+   | Network access needed | none beyond GitLab | the build-a-brain repository and the npm registry |
+
+   One machine can serve many brains: run `gitlab-runner register` once per brain.
+   A group runner (Group → Build → Runners, for group owners) serves every brain in a
+   group instead.
+3. Push anything (`brain sync`). The pipeline builds the site; Deploy → Pages shows its
+   address. If the pipeline says **stuck**, the project has no runner yet, or the runner
+   has a tag the CI file doesn't ask for.
+
+If build-a-brain is installed from a private repository, a docker runner needs a read
+token for it: add it to the project as a masked CI variable (Settings → CI/CD →
+Variables) and use it in the `BUILD_A_BRAIN` URL. A shell runner needs no token.
+
 ## Commands
 
 | Command | What it does |
@@ -124,6 +173,7 @@ Others clone it and run `brain sync` whenever they want to share and receive cha
 | `brain connect aiida --profile P --user "First Last" --share <group>...` | Connects an AiiDA profile; `brain update` then writes that person's runs to the Datasets page |
 | `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again |
 | `brain site [--serve]` | Builds the website into `public/`: a top-bar tab per vault folder, the graph home page, the Datasets dashboard |
+| `brain site --ci <address>` | Writes the GitLab Pages CI file and shows how to give the brain a runner (see "Publish the site") |
 | `brain status` | Sources, connections and unshared changes |
 
 ### What `brain update` does with a source's changes

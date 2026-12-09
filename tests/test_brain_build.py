@@ -149,11 +149,12 @@ def test_build_pushes_to_a_new_repository(tmp_path, wiki):
     settings.set_value("group", "team")
     lines = build.build({"name": "b", "sources": [str(wiki)], "site": "https://team.pages.example.com/b"}, tmp_path)
     assert any(line.startswith("Created ") for line in lines)
+    assert any("New project runner" in line for line in lines)   # runner steps for --site
     assert project.git(remote_root / "team" / "b.git", "rev-parse", "main").returncode == 0
     root = tmp_path / "b"
     assert project.load(root).config["base_url"] == "team.pages.example.com/b"
     ci = (root / ".gitlab-ci.yml").read_text()
-    assert "brain site" in ci and "BUILD_A_BRAIN:" in ci and "@" not in ci.split("BUILD_A_BRAIN:")[1].split("git+https://")[-1].split("/")[0]
+    assert "$BRAIN site" in ci and "BUILD_A_BRAIN:" in ci and "@" not in ci.split("BUILD_A_BRAIN:")[1].split("git+https://")[-1].split("/")[0]
     # A second build to the same address is refused: it has commits now.
     with pytest.raises(BrainError, match="already exists and has commits"):
         build.build({"name": "b"}, tmp_path, folder=tmp_path / "again")
@@ -171,3 +172,15 @@ def test_cli_example_and_build(tmp_path, wiki, capsys):
     assert example["name"] and example["applications"][0]["path"] == "docs"
     assert main(["build", "cli-brain", "--repo", str(wiki), "--no-push"]) == 0
     assert (tmp_path / "cli-brain" / "vault" / "proj" / "index.md").is_file()
+
+
+def test_site_ci_writes_the_ci_file_and_shows_runner_steps(tmp_path, capsys):
+    from brain.init import init
+    init(tmp_path / "b", remote="https://gitlab.example.com/team/b.git")
+    assert main(["--root", str(tmp_path / "b"), "site", "--ci", "https://team.pages.example.com/b"]) == 0
+    out = capsys.readouterr().out
+    assert "https://gitlab.example.com/team/b/-/settings/ci_cd" in out and "New project runner" in out
+    assert "--url https://gitlab.example.com" in out
+    ci = (tmp_path / "b" / ".gitlab-ci.yml").read_text()
+    assert "command -v brain" in ci and "$BRAIN site" in ci
+    assert project.load(tmp_path / "b").config["base_url"] == "team.pages.example.com/b"
