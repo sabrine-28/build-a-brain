@@ -226,6 +226,8 @@ def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = 
         out.append("Local only: no GitLab repository (set `brain config gitlab <url>` and "
                    "`brain config group <group>`, or `git remote add origin <url>`, then `brain sync`).")
     out.append(f"Next: cd {folder} and `brain site --serve` to see it.")
+    if recipe.get("site"):
+        out.append(runner_steps(remote, recipe["site"]))
     return out
 
 
@@ -260,29 +262,57 @@ def _write_home(brain: project.Brain) -> None:
 
 
 CI = """\
-# Publishes this brain's site with GitLab Pages: `brain site` in a node:22 container.
-# Written by `brain build`; edit freely. BUILD_A_BRAIN is what pip installs: if that
-# repository is private, put a read token in the URL through a masked CI variable.
+# Publishes this brain's site with GitLab Pages after every push to the default branch.
+# Written by `brain build`; edit freely. Needs a runner for this project (README of
+# build-a-brain, "Publish the site"):
+# - shell runner on a machine where `brain` and Node 22 are installed: uses that brain;
+# - docker runner: node:22, and pip installs BUILD_A_BRAIN (a private repository needs a
+#   read token in that URL, through a masked CI variable).
 pages:
 {tags}  image: node:22
   variables:
     BUILD_A_BRAIN: "{tool}"
   script:
-    - apt-get update -qq && apt-get install -y -qq python3-venv > /dev/null
-    - python3 -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet "$BUILD_A_BRAIN"
-    - /tmp/venv/bin/brain site
+    - |
+      if command -v brain > /dev/null 2>&1; then
+        BRAIN=brain
+      else
+        if ! python3 -c "import ensurepip" > /dev/null 2>&1 && command -v apt-get > /dev/null; then
+          apt-get update -qq && apt-get install -y -qq python3-venv > /dev/null
+        fi
+        python3 -m venv .brain-venv && .brain-venv/bin/pip install --quiet "$BUILD_A_BRAIN"
+        BRAIN=.brain-venv/bin/brain
+      fi
+      $BRAIN site
   artifacts:
     paths: [public]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 """
 
+RUNNER_STEPS = """\
+To publish the site{at}, give this brain a runner (once):
+  1. In GitLab: {settings} -> Runners -> New project runner. Tick "Run untagged jobs"
+     (or tag it and set `brain config runner_tag <tag>` before building), then copy the token.
+  2. On a machine that stays on, with build-a-brain and Node 22 installed:
+       gitlab-runner register --url {gitlab} --token <token> --executor shell
+     (or --executor docker --docker-image node:22: it then pip installs BUILD_A_BRAIN).
+  3. Push anything (`brain sync`); after the first pipeline, Deploy -> Pages shows the address.
+  Details: build-a-brain README, section "Publish the site"."""
+
 
 def _write_ci(brain: project.Brain, runner_tag: str | None) -> str:
     tool = _tool_spec()
     tags = f"  tags: [{runner_tag}]\n" if runner_tag else ""
     (brain.root / ".gitlab-ci.yml").write_text(CI.format(tool=tool, tags=tags), encoding="utf-8", newline="\n")
-    return f"CI file written: publishes the site with GitLab Pages (installs {tool})"
+    return "CI file written: publishes the site with GitLab Pages once the project has a runner"
+
+
+def runner_steps(remote: str | None, site: str | None) -> str:
+    project_url = remote.removesuffix(".git") if remote else "<the brain's GitLab project>"
+    gitlab = "/".join(project_url.split("/")[:3]) if remote else "<GitLab address>"
+    return RUNNER_STEPS.format(at=f" at {site}" if site else "", settings=f"{project_url}/-/settings/ci_cd",
+                               gitlab=gitlab)
 
 
 def _tool_spec() -> str:

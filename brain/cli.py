@@ -94,7 +94,17 @@ def cmd_build(args) -> int:
 
 
 def cmd_site(args) -> int:
-    print(site.build(project.load(args.root), serve=args.serve, port=args.port))
+    brain = project.load(args.root)
+    if args.ci:
+        import re
+        brain.config["base_url"] = re.sub(r"^https?://", "", args.ci).rstrip("/")
+        brain.save_config()
+        print(build._write_ci(brain, settings.load().get("runner_tag")))
+        remote = project.git(brain.root, "remote", "get-url", "origin").stdout.strip() or None
+        print(build.runner_steps(remote, args.ci))
+        print("Run `brain sync` to share the CI file.")
+        return 0
+    print(site.build(brain, serve=args.serve, port=args.port))
     return 0
 
 
@@ -202,6 +212,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("site", help="build the website into public/ (needs Node 22)")
     p.add_argument("--serve", action="store_true", help="serve it at http://localhost:PORT")
     p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--ci", metavar="ADDRESS", help="instead of building: write the GitLab Pages CI file "
+                   "for publishing at ADDRESS, and show how to give the brain a runner")
     p.set_defaults(func=cmd_site)
 
     p = sub.add_parser("config", help="your settings: GitLab address and group for new brains")
