@@ -80,11 +80,23 @@ brain site --serve                          # http://localhost:8080
 | `--database aiida:<profile> --share <group>` | `connections:` | An AiiDA profile for the Datasets page |
 | `--site` | `site:` | Where the site is published; also writes a GitLab Pages CI file |
 | `--group` | `gitlab_group:` | Another account or group than your setting |
+| | `exclude:` (per source) | Pages (`Sandbox`), folders (`Drafts/`) or patterns (`Notes/*`) not to import, now or in later updates |
 | | `search_suggestions:` | Words offered under the search box on the home page |
 
 The command line wins for name, title, site and group; sources and connections from both
 are added together. Local paths in a recipe are relative to the recipe file. A source can
-also have `branch:`, `label:` (its name on the site) and `id:`.
+also have `branch:`, `label:` (its name on the site), `id:` and `exclude:`.
+
+```yaml
+sources:
+  - url: https://gitlab.example.com/my-group/my-project.wiki.git
+    exclude: [Sandbox, Getting-started, Drafts/]
+```
+
+`Page` leaves out one page, `Folder/` a whole folder (a page named like the folder stays
+unless listed too), and `*` patterns match page names and file paths. Case, spaces and
+hyphens are matched as GitLab does. Adding a page to `exclude` later stops updates to it;
+the copy already in the brain stays until you delete it.
 
 ## Or step by step
 
