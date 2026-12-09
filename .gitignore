@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/
+brain/quartz/node_modules/
+brain/quartz/public/
+brain/quartz/.quartz-cache/
+brain/quartz/quartz/.quartz-cache/
+brain/quartz/kb-explorer.json

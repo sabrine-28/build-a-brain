@@ -1,0 +1,226 @@
+"""brain: build and share a team's knowledge brain from wikis, repositories and databases.
+
+  brain build <recipe|name> ...  make a new brain in a new GitLab repository, in one step
+  brain init <folder>            create a new, empty brain (here only)
+  brain add <url|folder>         import a wiki or repository into a new vault folder
+  brain update [<id>...]         bring in changes from sources and connected databases
+  brain connect aiida ...        connect an AiiDA profile (results on the Datasets page)
+  brain sync                     share your changes and get everyone else's
+  brain site [--serve]           build the website
+  brain config [<key> <value>]   your settings: GitLab address and group for new brains
+  brain status                   sources, connections and what is waiting
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from brain import build, connections, gitsync, project, settings, site, sources
+from brain.init import init
+from brain.project import BrainError
+
+
+def cmd_init(args) -> int:
+    print(init(Path(args.folder), args.title, args.remote))
+    return 0
+
+
+def cmd_add(args) -> int:
+    brain = project.load(args.root)
+    print(sources.add(brain, args.source, sid=args.id, folder=args.folder, label=args.label,
+                      branch=args.branch, wiki_urls=args.wiki_url, path=args.path, dry_run=args.dry_run))
+    if not args.dry_run:
+        print("Run `brain sync` to share it.")
+    return 0
+
+
+def cmd_update(args) -> int:
+    brain = project.load(args.root)
+    ids = args.ids or [s["id"] for s in brain.sources()] + [c["id"] for c in brain.connections()]
+    if not ids:
+        print("Nothing to update: no sources (`brain add`) or connections (`brain connect`).")
+        return 0
+    failed = 0
+    for sid in ids:
+        try:
+            if brain.source(sid):
+                report = sources.update(brain, sid, new_only=args.new_only, dry_run=args.dry_run)
+                print("\n".join(report.lines()) + (" (dry run)" if args.dry_run else ""))
+            elif brain.connection(sid):
+                if args.dry_run:
+                    print(f"{sid}: would refresh from AiiDA (dry run)")
+                else:
+                    print(connections.refresh(brain, brain.connection(sid)))
+            else:
+                raise BrainError(f"no source or connection `{sid}` (see `brain status`)")
+        except BrainError as exc:
+            failed += 1
+            print(f"ERROR   {exc}")
+    return 1 if failed else 0
+
+
+def cmd_remove(args) -> int:
+    print(sources.remove(project.load(args.root), args.id))
+    return 0
+
+
+def cmd_connect(args) -> int:
+    brain = project.load(args.root)
+    print(connections.connect_aiida(brain, profile=args.profile, user=args.user, share=args.share,
+                                    machine=args.machine, cid=args.id, exporter=args.exporter))
+    return 0
+
+
+def cmd_sync(args) -> int:
+    for line in gitsync.sync(project.load(args.root), args.message):
+        print(line)
+    return 0
+
+
+def cmd_build(args) -> int:
+    if args.example:
+        print(build.EXAMPLE, end="")
+        return 0
+    recipe, base = build.load_recipe(args.target)
+    recipe = build.merge(recipe, name=args.name, title=args.title, site=args.site, group=args.group,
+                         repos=args.repo or [], applications=args.application or [],
+                         files=args.source or [], databases=args.database or [], user=args.user,
+                         share=args.share, machine=args.machine)
+    for line in build.build(recipe, base, folder=args.dir, push=not args.no_push, dry_run=args.dry_run):
+        print(line)
+    return 0
+
+
+def cmd_site(args) -> int:
+    print(site.build(project.load(args.root), serve=args.serve, port=args.port))
+    return 0
+
+
+def cmd_config(args) -> int:
+    if args.key is None:
+        for line in settings.show():
+            print(line)
+    elif args.value is None:
+        print(settings.load().get(args.key, "(unset)"))
+    else:
+        print(settings.set_value(args.key, args.value))
+    return 0
+
+
+def cmd_status(args) -> int:
+    brain = project.load(args.root)
+    print(f"Brain: {brain.title} ({brain.root})")
+    pages = sum(1 for _ in brain.vault.rglob("*.md")) if brain.vault.is_dir() else 0
+    print(f"Pages: {pages}")
+    print("Sources:" if brain.sources() else "Sources: none (`brain add <url|folder>`)")
+    for s in brain.sources():
+        state = brain.lock.get("sources", {}).get(s["id"], {})
+        print(f"  {s['id']:<24} vault/{s['folder']}/  from {s['url']}  "
+              f"@ {state.get('commit', '')[:7]} ({state.get('imported', 'never')})")
+    print("Connections:" if brain.connections() else "Connections: none (`brain connect aiida ...`)")
+    for c in brain.connections():
+        print(f"  {c['id']:<24} {c['kind']} profile {c.get('profile')}, shares {', '.join(c.get('share', []))}")
+    changed = project.git(brain.root, "status", "--porcelain").stdout.splitlines()
+    print(f"Unshared changes: {len(changed)} files" + (" (`brain sync`)" if changed else ""))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="brain", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", type=Path, help="brain folder (default: found from the current folder)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("build", help="make a new brain, in a new GitLab repository, in one step",
+                       description=build.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("target", nargs="?", help="a recipe file (.yml), or the new brain's name")
+    p.add_argument("--name", help="repository and folder name (overrides the recipe)")
+    p.add_argument("--title", help="name shown on the site (default: the name)")
+    p.add_argument("--repo", action="append", help="wiki or repository to import (repeatable)")
+    p.add_argument("--application", action="append",
+                   help="docs of software you use, imported under Applications (repeatable)")
+    p.add_argument("--source", action="append", help="local folder or file to import (repeatable)")
+    p.add_argument("--database", action="append", metavar="aiida:PROFILE",
+                   help="AiiDA profile whose results fill the Datasets page (repeatable)")
+    p.add_argument("--user", help='whose AiiDA results ("First Last"; default: git user.name)')
+    p.add_argument("--share", nargs="+", help="AiiDA groups to share")
+    p.add_argument("--machine", help="workstation name for the AiiDA results (default: this one)")
+    p.add_argument("--site", help="address the site is published at (writes a GitLab Pages CI file)")
+    p.add_argument("--group", help="GitLab account or group (default: `brain config group`)")
+    p.add_argument("--dir", type=Path, help="local folder (default: ./<name>)")
+    p.add_argument("--no-push", action="store_true", help="build it here only; no GitLab repository")
+    p.add_argument("--dry-run", action="store_true", help="show what would be built")
+    p.add_argument("--example", action="store_true", help="print an example recipe")
+    p.set_defaults(func=cmd_build)
+
+    p = sub.add_parser("init", help="create a new, empty brain (here only)")
+    p.add_argument("folder", nargs="?", default=".")
+    p.add_argument("--title", help="name of the brain (default: the folder name)")
+    p.add_argument("--remote", help="git URL to share it through (sets origin)")
+    p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("add", help="import a wiki or repository into a new vault folder")
+    p.add_argument("source", help="git URL, or a local folder (git repository or plain folder)")
+    p.add_argument("--id", help="short name for the source (default: from the URL)")
+    p.add_argument("--folder", help="vault folder to import into (default: from the URL)")
+    p.add_argument("--label", help="name shown on the site (default: the folder)")
+    p.add_argument("--branch", help="branch to import (default: the source's default)")
+    p.add_argument("--path", help="import only this folder of the source (e.g. docs)")
+    p.add_argument("--wiki-url", action="append", help="web address prefix of the wiki's pages, "
+                   "if it cannot be worked out from the git URL (repeatable)")
+    p.add_argument("--dry-run", action="store_true", help="show what would be imported")
+    p.set_defaults(func=cmd_add)
+
+    p = sub.add_parser("update", help="bring in changes from sources and connected databases")
+    p.add_argument("ids", nargs="*", help="source or connection ids (default: all)")
+    p.add_argument("--new-only", action="store_true", help="only add new pages; refresh nothing")
+    p.add_argument("--dry-run", action="store_true", help="show what would change")
+    p.set_defaults(func=cmd_update)
+
+    p = sub.add_parser("remove", help="forget a source (its pages stay in the brain)")
+    p.add_argument("id")
+    p.set_defaults(func=cmd_remove)
+
+    p = sub.add_parser("connect", help="connect a database")
+    csub = p.add_subparsers(dest="kind", required=True)
+    a = csub.add_parser("aiida", help="an AiiDA profile; results go to the Datasets page")
+    a.add_argument("--profile", required=True, help="AiiDA profile name")
+    a.add_argument("--user", required=True, help='your name, as shown on the Datasets page ("First Last")')
+    a.add_argument("--share", nargs="+", required=True, help="AiiDA groups to share")
+    a.add_argument("--machine", help="workstation name (default: the host name)")
+    a.add_argument("--id", help="short name for the connection (default: aiida-<your name>)")
+    a.add_argument("--exporter", help="your own export function, package.module:function "
+                   "(default: the built-in AiiDA export)")
+    a.set_defaults(func=cmd_connect)
+
+    p = sub.add_parser("sync", help="share your changes and get everyone else's (git pull + push)")
+    p.add_argument("-m", "--message", help="commit message")
+    p.set_defaults(func=cmd_sync)
+
+    p = sub.add_parser("site", help="build the website into public/ (needs Node 22)")
+    p.add_argument("--serve", action="store_true", help="serve it at http://localhost:PORT")
+    p.add_argument("--port", type=int, default=8080)
+    p.set_defaults(func=cmd_site)
+
+    p = sub.add_parser("config", help="your settings: GitLab address and group for new brains")
+    p.add_argument("key", nargs="?", choices=list(settings.KEYS))
+    p.add_argument("value", nargs="?", help="new value (- to unset)")
+    p.set_defaults(func=cmd_config)
+
+    sub.add_parser("status", help="sources, connections and unshared changes").set_defaults(func=cmd_status)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except BrainError as exc:
+        print(f"ERROR   {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

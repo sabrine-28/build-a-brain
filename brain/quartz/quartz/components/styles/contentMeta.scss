@@ -1,0 +1,17 @@
+.content-meta {
+  margin-top: 0;
+  color: var(--darkgray);
+
+  // "Nov 25, 2026 | 2 min read | Ada": the date has a comma of its own, so a bar
+  // separates the parts.
+  &[show-comma="true"] {
+    > *:not(:last-child) {
+      margin-right: 8px;
+
+      &::after {
+        content: "|";
+        margin-left: 8px;
+      }
+    }
+  }
+}

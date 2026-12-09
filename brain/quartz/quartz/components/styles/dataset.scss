@@ -1,0 +1,644 @@
+@use "../../styles/variables.scss" as *;
+
+// The Datasets page. Its palette is mapped onto the site's theme colours, so light and dark mode both work:
+//   panel = --light, line = --lightgray, text = --dark, muted = --darkgray,
+//   faint = --gray, accent = --secondary, accent background = --highlight.
+
+// Full width: the table needs the room. The explorer stays on the left; the right
+// column (graph, contents, backlinks) is not shown on this page.
+body[data-slug="datasets/index"] .page > #quartz-body {
+  @media all and ($desktop) {
+    padding-right: 2rem;
+    grid-template-columns: #{$sidePanelWidth} minmax(0, 1fr);
+    grid-template-areas:
+      "grid-sidebar-left grid-header"
+      "grid-sidebar-left grid-center"
+      "grid-sidebar-left grid-footer";
+  }
+  & > .sidebar.right {
+    display: none;
+  }
+}
+
+.ds {
+  --ds-line2: color-mix(in srgb, var(--gray) 55%, var(--lightgray));
+  --ds-head: color-mix(in srgb, var(--lightgray) 45%, var(--light));
+  --ds-hover: color-mix(in srgb, var(--lightgray) 30%, var(--light));
+  --ds-warn-bg: #faeeda;
+  --ds-warn: #854f0b;
+  --ds-ok-bg: #eaf3de;
+  --ds-ok: #3b6d11;
+  --ds-bad-bg: #fcebeb;
+  --ds-bad: #a32d2d;
+  --ds-multi: #ef9f27;
+  --ds-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  margin: 1rem 0 2rem;
+  font-size: 0.875rem;
+  [hidden] {
+    display: none !important;
+  }
+}
+:root[saved-theme="dark"] .ds {
+  --ds-warn-bg: #3a2c12;
+  --ds-warn: #f0c27a;
+  --ds-ok-bg: #22331a;
+  --ds-ok: #a8d58a;
+  --ds-bad-bg: #3d1d1d;
+  --ds-bad: #f0a3a3;
+}
+
+.ds-banner {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--ds-warn-bg);
+  color: var(--ds-warn);
+  font-size: 0.85rem;
+  margin-bottom: 12px;
+}
+.ds-muted {
+  color: var(--darkgray);
+  font-size: 0.8rem;
+}
+.ds-faint {
+  color: var(--gray);
+}
+.ds-stale {
+  color: var(--ds-warn);
+  font-weight: 600;
+}
+.ds-spacer {
+  flex: 1;
+}
+.ds-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--ds-line2);
+  margin: 0 4px;
+}
+
+// ---------- source and job status ----------
+.ds-srcrow {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+.ds-source {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--lightgray);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.ds-src-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  strong {
+    font-size: 0.8rem;
+  }
+}
+.ds-src-summary {
+  font-size: 0.8rem;
+}
+.ds-src-toggle {
+  margin-left: auto;
+}
+.ds-src-list {
+  margin: 8px 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.8rem;
+  color: var(--darkgray);
+  li {
+    margin: 2px 0;
+  }
+}
+.ds-seg {
+  display: inline-flex;
+  border: 1px solid var(--ds-line2);
+  border-radius: 6px;
+  overflow: hidden;
+  button {
+    border: 0;
+    border-right: 1px solid var(--ds-line2);
+    background: var(--light);
+    color: var(--dark);
+    padding: 4px 12px;
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+    &:last-child {
+      border-right: 0;
+    }
+    &.on {
+      background: var(--highlight);
+      color: var(--secondary);
+    }
+  }
+}
+.ds-src-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 10px;
+}
+.ds-qgrid {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  gap: 6px 10px;
+  align-items: center;
+}
+.ds-qlbl {
+  font-size: 0.8rem;
+  color: var(--darkgray);
+}
+.ds-qhint {
+  grid-column: 2;
+  font-size: 0.75rem;
+  color: var(--gray);
+  margin-top: -4px;
+}
+.ds-qopts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 0.8rem;
+  align-items: center;
+  label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  input[type="date"] {
+    border: 1px solid var(--ds-line2);
+    background: var(--light);
+    color: var(--dark);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font: inherit;
+    font-size: 0.8rem;
+  }
+}
+.ds-msel {
+  position: relative;
+  display: inline-block;
+}
+.ds-msel-btn {
+  min-width: 260px;
+  max-width: 520px;
+  text-align: left;
+  border: 1px solid var(--ds-line2);
+  background: var(--light);
+  color: var(--dark);
+  border-radius: 6px;
+  padding: 4px 28px 4px 10px;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  position: relative;
+  &::after {
+    content: "▾";
+    position: absolute;
+    right: 10px;
+    color: var(--darkgray);
+  }
+  &.set {
+    border-color: var(--secondary);
+    color: var(--secondary);
+    background: var(--highlight);
+  }
+}
+.ds-msel-pop {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 340px;
+  background: var(--light);
+  border: 1px solid var(--ds-line2);
+  border-radius: 8px;
+  padding: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  input[type="search"] {
+    width: 100%;
+    margin-bottom: 6px;
+  }
+}
+.ds-msel-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  label {
+    padding: 3px 4px;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    &:hover {
+      background: var(--ds-hover);
+    }
+  }
+}
+.ds-msel-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--lightgray);
+}
+.ds-star {
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--gray);
+  padding: 0;
+  &.on {
+    color: #ba7517;
+  }
+}
+.ds-statusbox {
+  min-width: 120px;
+  flex-shrink: 0;
+  border: 1px solid var(--lightgray);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+.ds-sb-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+// ---------- bars, chips, buttons ----------
+.ds-bar,
+.ds-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.ds-chip,
+.ds-btn {
+  border: 1px solid var(--ds-line2);
+  background: var(--light);
+  color: var(--dark);
+  border-radius: 6px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  &:hover {
+    border-color: var(--darkgray);
+  }
+}
+.ds-chip.on {
+  background: var(--highlight);
+  border-color: var(--secondary);
+  color: var(--secondary);
+}
+.ds-btn.ds-primary {
+  border-color: var(--secondary);
+  color: var(--secondary);
+}
+.ds-linkbtn {
+  border: 0;
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.ds-lbl {
+  font-size: 0.8rem;
+  color: var(--darkgray);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+}
+// the site styles checkboxes for task lists; here they are plain controls
+.ds input[type="checkbox"] {
+  position: static;
+  appearance: auto;
+  transform: none;
+  margin: 0;
+  width: auto;
+  height: auto;
+  float: none;
+}
+.ds input[type="search"],
+.ds input[type="text"],
+.ds input[type="number"],
+.ds select {
+  border: 1px solid var(--ds-line2);
+  background: var(--light);
+  color: var(--dark);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 0.8rem;
+}
+.ds-search {
+  width: 200px;
+}
+
+// ---------- filters ----------
+.ds-fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--highlight);
+  color: var(--secondary);
+  border: 1px solid var(--secondary);
+  border-radius: 6px;
+  padding: 3px 4px 3px 10px;
+  font-size: 0.8rem;
+  margin-right: 6px;
+  button {
+    border: 0;
+    background: transparent;
+    color: var(--secondary);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 4px;
+  }
+}
+.ds-feditor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--lightgray);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  input[type="number"] {
+    width: 110px;
+  }
+}
+.ds-vals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  max-width: 560px;
+  label {
+    font-size: 0.8rem;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+}
+
+// ---------- Python ----------
+.ds-pypanel {
+  border: 1px solid var(--lightgray);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  pre {
+    margin: 0;
+    font-family: var(--ds-mono);
+    font-size: 0.78rem;
+    line-height: 1.55;
+    background: var(--ds-head);
+    border-radius: 6px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    white-space: pre;
+  }
+}
+.ds-py-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  strong {
+    font-size: 0.8rem;
+  }
+}
+
+// ---------- table and column panel ----------
+.ds-layout {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+.ds-tablewrap {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  max-height: 75vh;
+  border: 1px solid var(--lightgray);
+  border-radius: 10px;
+}
+.ds-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.8rem;
+  margin: 0;
+  th,
+  td {
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--lightgray);
+    white-space: nowrap;
+    text-align: left;
+  }
+  th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--ds-head);
+    font-weight: 600;
+    color: var(--darkgray);
+    cursor: pointer;
+    user-select: none;
+  }
+  th[draggable="true"] {
+    cursor: grab;
+  }
+  th.dragover {
+    box-shadow: inset 3px 0 0 var(--secondary);
+  }
+  .ds-unit {
+    font-weight: 400;
+    color: var(--gray);
+  }
+  th.num,
+  td.num {
+    text-align: right;
+  }
+  td.num {
+    font-family: var(--ds-mono);
+    font-size: 0.78rem;
+  }
+  td.empty {
+    color: var(--gray);
+  }
+  td.id {
+    font-family: var(--ds-mono);
+    font-size: 0.75rem;
+    color: var(--darkgray);
+  }
+  th.ds-lead,
+  td.ds-lead {
+    width: 1%;
+    color: var(--darkgray);
+    font-size: 0.75rem;
+  }
+  tr:hover td {
+    background: var(--ds-hover);
+  }
+  tr.multi td:first-child {
+    box-shadow: inset 3px 0 0 var(--ds-multi);
+  }
+  tr.unfinished td {
+    background: repeating-linear-gradient(
+      135deg,
+      var(--light),
+      var(--light) 6px,
+      var(--ds-hover) 6px,
+      var(--ds-hover) 12px
+    );
+    color: var(--darkgray);
+    font-style: italic;
+  }
+  .ds-empty-row {
+    text-align: center;
+    color: var(--gray);
+    padding: 18px;
+  }
+}
+.ds-tag {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.4;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--ds-head);
+  color: var(--darkgray);
+  margin-left: 4px;
+  white-space: nowrap;
+}
+td > .ds-tag:first-child {
+  margin-left: 0;
+}
+.ds-tag.ds-ok {
+  background: var(--ds-ok-bg);
+  color: var(--ds-ok);
+}
+.ds-tag.ds-bad {
+  background: var(--ds-bad-bg);
+  color: var(--ds-bad);
+  cursor: help;
+}
+.ds-tag.ds-unf {
+  background: var(--ds-warn-bg);
+  color: var(--ds-warn);
+}
+.ds-type {
+  font-family: var(--ds-mono);
+  font-size: 0.65rem;
+  color: var(--gray);
+  border: 1px solid var(--lightgray);
+  border-radius: 3px;
+  padding: 0 3px;
+  margin-left: 4px;
+}
+
+.ds-panel {
+  width: 300px;
+  flex-shrink: 0;
+  border: 1px solid var(--lightgray);
+  border-radius: 10px;
+  padding: 14px;
+  max-height: 75vh;
+  overflow-y: auto;
+  h2 {
+    font-size: 0.875rem;
+    margin: 0 0 4px;
+  }
+  .ds-sub {
+    font-size: 0.75rem;
+    color: var(--darkgray);
+    margin: 0 0 10px;
+  }
+  .ds-varsearch {
+    width: 100%;
+    margin-bottom: 8px;
+  }
+}
+.ds-group {
+  margin-top: 12px;
+  h3 {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--darkgray);
+    margin: 0 0 4px;
+    display: flex;
+    justify-content: space-between;
+    a {
+      text-transform: none;
+      letter-spacing: 0;
+      color: var(--secondary);
+      cursor: pointer;
+      font-weight: 400;
+    }
+  }
+}
+label.ds-var {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 4px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  &:hover {
+    background: var(--ds-hover);
+  }
+  &.none {
+    color: var(--gray);
+  }
+  .ds-count {
+    margin-left: auto;
+    font-size: 0.7rem;
+    color: var(--gray);
+  }
+}
+.ds-row-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.ds-foot {
+  padding: 10px 2px;
+  font-size: 0.75rem;
+  color: var(--darkgray);
+}
+
+@media all and ($mobile) {
+  .ds-srcrow,
+  .ds-layout {
+    flex-direction: column;
+  }
+  .ds-panel {
+    width: 100%;
+  }
+}

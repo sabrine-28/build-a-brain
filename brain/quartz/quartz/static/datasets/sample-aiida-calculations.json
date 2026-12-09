@@ -1,0 +1,124 @@
+{
+ "schema": 3,
+ "dataset": "aiida-calculations",
+ "title": "AiiDA runs (sample)",
+ "user": "Sample",
+ "generated": "2026-11-25T00:00:00+00:00",
+ "sample": true,
+ "source": {
+  "profile": "sample",
+  "machine": "sample-ws",
+  "groups": [
+   "sample"
+  ]
+ },
+ "columns": [
+  {
+   "key": "energy_per_atom",
+   "name": "Energy per atom",
+   "unit": "eV",
+   "group": "Results",
+   "num": true,
+   "dp": 3,
+   "def": true
+  },
+  {
+   "key": "band_gap",
+   "name": "Band gap",
+   "unit": "eV",
+   "group": "Results",
+   "num": true,
+   "dp": 2,
+   "def": true
+  }
+ ],
+ "processes": [
+  {
+   "pk": 101,
+   "uuid": "sample-101",
+   "label": "Si",
+   "process_type": "PwBaseWorkChain",
+   "status": "finished",
+   "exit_status": 0,
+   "ctime": "2026-11-10T09:00:00+00:00",
+   "mtime": "2026-11-10T11:30:00+00:00",
+   "computer": "sample-cluster",
+   "group": "sample",
+   "formula": "Si",
+   "energy_per_atom": -5.42,
+   "band_gap": 1.12
+  },
+  {
+   "pk": 102,
+   "uuid": "sample-102",
+   "label": "Cu",
+   "process_type": "RelaxWorkChain",
+   "status": "finished",
+   "exit_status": 0,
+   "ctime": "2026-11-11T09:00:00+00:00",
+   "mtime": "2026-11-11T11:30:00+00:00",
+   "computer": "sample-cluster",
+   "group": "sample",
+   "formula": "Cu",
+   "energy_per_atom": -3.73
+  },
+  {
+   "pk": 103,
+   "uuid": "sample-103",
+   "label": "NaCl",
+   "process_type": "PwBaseWorkChain",
+   "status": "finished",
+   "exit_status": 0,
+   "ctime": "2026-11-12T09:00:00+00:00",
+   "mtime": "2026-11-12T11:30:00+00:00",
+   "computer": "sample-cluster",
+   "group": "sample",
+   "formula": "ClNa",
+   "energy_per_atom": -3.31,
+   "band_gap": 5.0
+  },
+  {
+   "pk": 104,
+   "uuid": "sample-104",
+   "label": "GaAs",
+   "process_type": "RelaxWorkChain",
+   "status": "finished",
+   "exit_status": 0,
+   "ctime": "2026-11-13T09:00:00+00:00",
+   "mtime": "2026-11-13T11:30:00+00:00",
+   "computer": "sample-cluster",
+   "group": "sample",
+   "formula": "AsGa",
+   "energy_per_atom": -4.12,
+   "band_gap": 1.43
+  },
+  {
+   "pk": 105,
+   "uuid": "sample-105",
+   "label": "Fe",
+   "process_type": "PwBaseWorkChain",
+   "status": "running",
+   "exit_status": null,
+   "ctime": "2026-11-14T09:00:00+00:00",
+   "mtime": "2026-11-14T11:30:00+00:00",
+   "computer": "sample-cluster",
+   "group": "sample",
+   "formula": "Fe"
+  },
+  {
+   "pk": 106,
+   "uuid": "sample-106",
+   "label": "TiO2",
+   "process_type": "RelaxWorkChain",
+   "status": "finished",
+   "exit_status": 0,
+   "ctime": "2026-11-15T09:00:00+00:00",
+   "mtime": "2026-11-15T11:30:00+00:00",
+   "computer": "sample-cluster",
+   "group": "sample",
+   "formula": "O2Ti",
+   "energy_per_atom": -8.89,
+   "band_gap": 3.0
+  }
+ ]
+}

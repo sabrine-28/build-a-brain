@@ -1,0 +1,382 @@
+"""Import pages from a source (a wiki or repository) into the brain.
+
+A source is something pages come *from*; the brain does not stay tied to it.
+
+- `brain add <url|path>` copies a source's pages into a new vault folder. It never
+  touches pages that are already in the brain.
+- `brain update [<id>]` brings in what changed in the source since the last import:
+  new pages are added; pages nobody edited in the brain are refreshed; pages edited in
+  the brain are left alone and listed. Pages deleted or moved in the brain stay that way.
+  `--new-only` adds new pages and refreshes nothing.
+
+What an import changes in a page, and nothing else:
+1. front matter: `title` (from the file name, as GitLab does), `source`, `source_path`;
+2. internal links point at the imported copy, as paths from the vault root ending in
+   `.md`, so they work in Obsidian and on the site;
+3. GitLab's `[[_TOC_]]` marker is removed; `_sidebar.md` is not imported.
+The wiki's Home becomes the folder's `index.md`, and a page with a same-named folder
+(`Calculations.md` next to `Calculations/`) becomes `Calculations/index.md`, because the
+site cannot serve a page and a folder at one address.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import re
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from brain.project import Brain, BrainError, git
+from brain.links import find_targets, wiki_path
+from brain.pages import read_tree, split_front_matter, title_for
+
+TOC_RE = re.compile(r"^[ \t]*\[\[_TOC_\]\][ \t]*\r?\n?", re.MULTILINE)
+FOLDER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*")
+HOME, README, INDEX, SIDEBAR = "home", "readme", "index", "_sidebar"
+# Files other than pages taken from a repository or folder (a wiki keeps all its uploads):
+# documents and images, not code.
+ASSETS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".pdf", ".csv", ".tsv",
+          ".txt", ".docx", ".xlsx", ".pptx", ".mp4"}
+
+
+# ------------------------------------------------------------------ fetching
+
+
+@dataclass
+class Snapshot:
+    commit: str
+    files: dict[str, bytes]
+
+
+def wiki_urls_for(url: str) -> list[str]:
+    """Web address prefixes of a GitLab wiki's pages, from its git URL."""
+    m = re.match(r"^(?:git@|ssh://git@)([^:/]+)[:/](.+?)\.wiki(?:\.git)?/?$", url) \
+        or re.match(r"^https?://([^/]+)/(.+?)\.wiki(?:\.git)?/?$", url)
+    return [f"https://{m.group(1)}/{m.group(2)}/-/wikis/"] if m else []
+
+
+def default_id(url: str) -> str:
+    name = re.split(r"[/\\:]", url.rstrip("/\\"))[-1]
+    name = re.sub(r"\.git$", "", name)
+    name = re.sub(r"\.wiki$", "-wiki", name)
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "source"
+
+
+def default_folder(url: str) -> str:
+    name = re.split(r"[/\\:]", url.rstrip("/\\"))[-1]
+    if Path(url).expanduser().is_file():
+        name = Path(name).stem
+    name = re.sub(r"(\.wiki)?(\.git)?$", "", name)
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "source"
+
+
+def fetch(brain: Brain, source: dict) -> Snapshot:
+    """The source's files at its newest commit (a git URL or folder), or as they are now
+    (a folder that is not a git repository)."""
+    url = str(source["url"])
+    local = Path(url).expanduser()
+    if local.is_file():
+        data = local.read_bytes()
+        return Snapshot(f"file-{hashlib.sha1(data).hexdigest()[:12]}", {local.name: data})
+    if local.is_dir() and not _is_git(local):
+        files = {p.relative_to(local).as_posix(): p.read_bytes()
+                 for p in sorted(local.rglob("*")) if p.is_file()}
+        files = _subfolder(files, source)
+        digest = hashlib.sha1(b"".join(k.encode() + v for k, v in files.items())).hexdigest()
+        return Snapshot(f"folder-{digest[:12]}", files)
+
+    cache = brain.cache / "sources" / source["id"]
+    if not (cache / "HEAD").is_file():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        git(cache.parent, "clone", "--bare", "--quiet", str(local.resolve()) if local.is_dir() else url,
+            cache.name, check=True)
+    else:
+        git(cache, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*", check=True)
+    ref = source.get("branch") or "HEAD"
+    commit = git(cache, "rev-parse", f"{ref}^{{commit}}").stdout.strip()
+    if not commit:
+        raise BrainError(f"{source['id']}: branch {ref} not found in {url}")
+    files = read_tree(cache, commit)
+    if files is None:
+        raise BrainError(f"{source['id']}: could not read the files of {url}")
+    return Snapshot(commit, _subfolder(files, source))
+
+
+def _subfolder(files: dict[str, bytes], source: dict) -> dict[str, bytes]:
+    """Only the files under the source's `path` (e.g. docs), relative to it."""
+    sub = str(source.get("path") or "").strip("/")
+    if not sub:
+        return files
+    out = {k[len(sub) + 1:]: v for k, v in files.items() if k.startswith(sub + "/")}
+    if not out:
+        raise BrainError(f"{source['id']}: no files under `{sub}` in {source['url']}")
+    return out
+
+
+def _is_git(path: Path) -> bool:
+    return (path / ".git").exists() or (path / "HEAD").is_file()
+
+
+# ------------------------------------------------------------------ converting
+
+
+@dataclass
+class Plan:
+    files: dict[str, bytes] = field(default_factory=dict)   # vault-relative path -> bytes
+    origin: dict[str, str] = field(default_factory=dict)    # vault-relative path -> source path
+    broken: list[str] = field(default_factory=list)
+
+
+def plan_import(snapshot: Snapshot, source: dict) -> Plan:
+    folder = source["folder"]
+    label = source.get("label") or folder
+    urls = [str(u) for u in source.get("wiki_urls") or []]
+    keep_all = bool(urls)  # a wiki: keep every upload
+    plan = Plan()
+    pages: dict[str, str] = {}   # lower-case key -> key (without .md)
+    assets: dict[str, str] = {}  # lower-case path -> path
+    for rel in snapshot.files:
+        if any(part.startswith(".") for part in rel.split("/")):
+            continue
+        if rel.lower().endswith(".md"):
+            pages[rel[:-3].lower()] = rel[:-3]
+        elif keep_all or Path(rel).suffix.lower() in ASSETS:
+            assets[rel.lower()] = rel
+    keys = [k for k in pages.values() if k.lower() != SIDEBAR]
+    lower = {k.lower() for k in keys}
+    home = next((h for h in (HOME, README, INDEX) if h in lower), None)
+    prefixes = {k.lower().rsplit("/", 1)[0] for k in keys if "/" in k}
+    prefixes |= {p.rsplit("/", i)[0] for p in prefixes for i in range(1, p.count("/") + 1)}
+    folder_pages = {k for k in keys if k.lower() in prefixes}
+
+    def page_path(key: str) -> str:
+        if key.lower() == home:
+            return f"{folder}/index.md"
+        if key in folder_pages:
+            return f"{folder}/{key}/index.md"
+        return f"{folder}/{key}.md"
+
+    for rel in assets.values():
+        plan.files[f"{folder}/{rel}"] = snapshot.files[rel]
+        plan.origin[f"{folder}/{rel}"] = rel
+    for key in sorted(keys):
+        text = snapshot.files[f"{key}.md"].decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+        existing, body = split_front_matter(text)
+        body = TOC_RE.sub("", body)
+        body = _rewrite_links(key, body, urls, pages, assets, page_path, folder, plan)
+        title = label if key.lower() == home else title_for(key, label)
+        front = {**existing, "title": existing.get("title") or title,
+                 "source": source["id"], "source_path": f"{key}.md"}
+        head = yaml.safe_dump(front, sort_keys=False, allow_unicode=True, width=1000)
+        out = page_path(key)
+        plan.files[out] = f"---\n{head}---\n\n{body.lstrip(chr(10))}".encode("utf-8")
+        plan.origin[out] = f"{key}.md"
+    if home is None:
+        plan.files[f"{folder}/index.md"] = _folder_page(source, label, keys, assets, page_path)
+        plan.origin[f"{folder}/index.md"] = "(folder page written by brain)"
+    return plan
+
+
+def _link_line(text: str, target: str) -> str:
+    if re.search(r"[\s()<>]", target):
+        target = f"<{target}>"
+    return f"- [{text}]({target})"
+
+
+def _folder_page(source, label, keys, assets, page_path) -> bytes:
+    """A folder page for a source without a Home or README, listing what it holds, so
+    attachments such as PDFs can be reached from the site."""
+    where = f"`{source['url']}`" + (f" (`{source['path']}`)" if source.get("path") else "")
+    lines = [f"Imported from {where}."]
+    if keys:
+        lines += ["", "## Pages", ""]
+        lines += [_link_line(title_for(k, label), page_path(k)) for k in sorted(keys, key=str.lower)]
+    if assets:
+        lines += ["", "## Files", ""]
+        lines += [_link_line(r, f"{source['folder']}/{r}") for r in sorted(assets.values(), key=str.lower)]
+    head = yaml.safe_dump({"title": label, "source": source["id"]}, sort_keys=False, allow_unicode=True)
+    return (f"---\n{head}---\n\n" + "\n".join(lines) + "\n").encode("utf-8")
+
+
+def _rewrite_links(key, body, urls, pages, assets, page_path, folder, plan) -> str:
+    page_dir = key.rsplit("/", 1)[0] if "/" in key else ""
+    replacements = []
+    for t in find_targets(body):
+        resolved = wiki_path(t.dest, page_dir, urls)
+        if resolved is None:
+            continue
+        candidates, anchor = resolved
+        new = None
+        for cand in candidates:
+            if cand.lower() in pages:
+                new = page_path(pages[cand.lower()])
+                break
+            if cand.lower() in assets:
+                new = f"{folder}/{assets[cand.lower()]}"
+                break
+        if new is None:
+            plan.broken.append(f"{key}: {t.dest}")
+            continue
+        new += anchor
+        replacements.append((t, f"<{new}>" if re.search(r"[\s()<>]", new) else new))
+    for t, new in reversed(replacements):
+        start, end = t.start, t.end
+        if start > 0 and body[start - 1] == "<" and end < len(body) and body[end] == ">":
+            start, end = start - 1, end + 1  # the destination was already in <...>
+        body = body[:start] + new + body[end:]
+    return body
+
+
+# ------------------------------------------------------------------ add / update
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = None,
+        label: str | None = None, branch: str | None = None, wiki_urls: list[str] | None = None,
+        path: str | None = None, dry_run: bool = False) -> str:
+    sid = sid or default_id(url)
+    folder = folder or default_folder(url)
+    if brain.source(sid):
+        raise BrainError(f"a source with id `{sid}` is already in the brain; "
+                         f"use `brain update {sid}` to bring in its changes")
+    if not FOLDER_RE.fullmatch(folder):
+        raise BrainError(f"folder `{folder}` must be folder names (letters, digits, . _ -) "
+                         f"separated by /")
+    target = brain.vault / folder
+    if target.exists() and any(target.iterdir()):
+        raise BrainError(f"vault/{folder}/ already exists, and `brain add` never changes existing "
+                         f"pages; choose another folder with --folder")
+    local = Path(url).expanduser()
+    if local.is_file():
+        url_saved, remote = str(local.resolve()), ""
+    elif local.is_dir():
+        url_saved = str(local.resolve())
+        remote = git(local, "remote", "get-url", "origin").stdout.strip() if _is_git(local) else ""
+    else:
+        url_saved, remote = url, url
+    source = {"id": sid, "url": url_saved, "folder": folder, "label": label or folder}
+    if branch:
+        source["branch"] = branch
+    if path:
+        source["path"] = path.strip("/")
+    urls = wiki_urls or wiki_urls_for(remote) or wiki_urls_for(url)
+    if urls:
+        source["wiki_urls"] = urls
+    snapshot = fetch(brain, source)
+    plan = plan_import(snapshot, source)
+    pages = sum(p.endswith(".md") for p in plan.files)
+    summary = (f"{sid}: {pages} pages and {len(plan.files) - pages} files from {url} "
+               f"@ {snapshot.commit[:7]} into vault/{folder}/")
+    if dry_run:
+        return summary + " (dry run, nothing written)"
+    for rel, data in plan.files.items():
+        _write(brain.vault / rel, data)
+    brain.config.setdefault("sources", []).append(source)
+    brain.lock.setdefault("sources", {})[sid] = {
+        "commit": snapshot.commit, "imported": dt.date.today().isoformat(),
+        "files": {rel: {"from": plan.origin[rel], "sha": sha(data)} for rel, data in plan.files.items()},
+    }
+    brain.save_config()
+    brain.save_lock()
+    note = f"; {len(plan.broken)} links in the source point nowhere" if plan.broken else ""
+    return summary + note
+
+
+@dataclass
+class UpdateReport:
+    sid: str
+    old: str = ""
+    new: str = ""
+    added: list[str] = field(default_factory=list)
+    refreshed: list[str] = field(default_factory=list)
+    kept_edited: list[str] = field(default_factory=list)    # changed in both: brain's copy kept
+    skipped_removed: list[str] = field(default_factory=list)  # deleted or moved in the brain
+    skipped_exists: list[str] = field(default_factory=list)   # a brain page already has that path
+    gone_upstream: list[str] = field(default_factory=list)    # deleted in the source; kept here
+
+    def lines(self) -> list[str]:
+        if self.old == self.new and not (self.added or self.refreshed):
+            return [f"{self.sid}: up to date ({self.new[:7]})"]
+        out = [f"{self.sid}: {self.old[:7]} -> {self.new[:7]}"]
+        for title, items in (("added", self.added), ("refreshed", self.refreshed),
+                             ("changed in the source but edited in the brain (brain's copy kept)",
+                              self.kept_edited),
+                             ("changed in the source but deleted or moved in the brain (not restored)",
+                              self.skipped_removed),
+                             ("new in the source but the path is taken in the brain (not written)",
+                              self.skipped_exists),
+                             ("deleted in the source (kept in the brain)", self.gone_upstream)):
+            if items:
+                out.append(f"  {title}: {len(items)}")
+                out += [f"    {i}" for i in items[:20]] + ([f"    ... {len(items) - 20} more"]
+                                                           if len(items) > 20 else [])
+        return out
+
+
+def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = False) -> UpdateReport:
+    source = brain.source(sid)
+    if source is None:
+        raise BrainError(f"no source `{sid}` in brain.yml (see `brain status`)")
+    state = brain.lock.setdefault("sources", {}).setdefault(sid, {"commit": "", "files": {}})
+    snapshot = fetch(brain, source)
+    report = UpdateReport(sid, state.get("commit", ""), snapshot.commit)
+    if snapshot.commit == state.get("commit"):
+        return report
+    plan = plan_import(snapshot, source)
+    files = state.setdefault("files", {})
+    writes: dict[str, bytes] = {}
+    for rel, data in plan.files.items():
+        path, record = brain.vault / rel, files.get(rel)
+        if record is None:
+            if path.exists():
+                report.skipped_exists.append(rel)
+            else:
+                writes[rel] = data
+                report.added.append(rel)
+            continue
+        if sha(data) == record["sha"]:
+            continue  # unchanged in the source
+        if new_only:
+            continue
+        if not path.exists():
+            report.skipped_removed.append(rel)
+        elif sha(path.read_bytes()) != record["sha"]:
+            report.kept_edited.append(rel)
+        else:
+            writes[rel] = data
+            report.refreshed.append(rel)
+    report.gone_upstream = sorted(set(files) - set(plan.files))
+    if dry_run:
+        return report
+    for rel, data in writes.items():
+        _write(brain.vault / rel, data)
+        files[rel] = {"from": plan.origin[rel], "sha": sha(data)}
+    if not new_only:
+        state["commit"] = snapshot.commit
+        state["imported"] = dt.date.today().isoformat()
+    brain.save_lock()
+    return report
+
+
+def remove(brain: Brain, sid: str) -> str:
+    """Forget a source. Its pages stay in the brain: they are the brain's now."""
+    if brain.source(sid) is None:
+        raise BrainError(f"no source `{sid}` in brain.yml")
+    brain.config["sources"] = [s for s in brain.sources() if s.get("id") != sid]
+    brain.lock.get("sources", {}).pop(sid, None)
+    brain.save_config()
+    brain.save_lock()
+    shutil.rmtree(brain.cache / "sources" / sid, ignore_errors=True)
+    return f"{sid} removed from the sources; its pages stay in the vault"
+
+
+def _write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
