@@ -8,6 +8,7 @@
   brain sync                     share your changes and get everyone else's
   brain site [--serve]           build the website
   brain config [<key> <value>]   your settings: GitLab address and group for new brains
+  brain runner                   give this brain a GitLab runner, step by step (publishing)
   brain status                   sources, connections and what is waiting
 """
 
@@ -17,7 +18,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from brain import build, connections, gitsync, project, settings, site, sources
+from brain import build, connections, gitsync, project, runner, settings, site, sources
 from brain.init import init
 from brain.project import BrainError
 
@@ -106,6 +107,12 @@ def cmd_site(args) -> int:
         print("Run `brain sync` to share the CI file.")
         return 0
     print(site.build(brain, serve=args.serve, port=args.port))
+    return 0
+
+
+def cmd_runner(args) -> int:
+    for line in runner.setup(project.load(args.root), executor=args.executor, script=args.script):
+        print(line)
     return 0
 
 
@@ -218,6 +225,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ci", metavar="ADDRESS", help="instead of building: write the GitLab Pages CI file "
                    "for publishing at ADDRESS, and show how to give the brain a runner")
     p.set_defaults(func=cmd_site)
+
+    p = sub.add_parser("runner", help="give this brain its own GitLab runner, step by step, "
+                       "so its site is published with GitLab Pages")
+    p.add_argument("--executor", choices=runner.EXECUTORS, default="docker",
+                   help="docker (default): jobs run in a node:22 container; shell: jobs use the "
+                        "brain and Node installed on the runner's machine")
+    p.add_argument("--script", type=Path, help="where to write the setup script "
+                   "(default: .brain/setup-runner.sh)")
+    p.set_defaults(func=cmd_runner)
 
     p = sub.add_parser("config", help="your settings: GitLab address and group for new brains")
     p.add_argument("key", nargs="?", choices=list(settings.KEYS))

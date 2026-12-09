@@ -149,7 +149,7 @@ def test_build_pushes_to_a_new_repository(tmp_path, wiki):
     settings.set_value("group", "team")
     lines = build.build({"name": "b", "sources": [str(wiki)], "site": "https://team.pages.example.com/b"}, tmp_path)
     assert any(line.startswith("Created ") for line in lines)
-    assert any("New project runner" in line for line in lines)   # runner steps for --site
+    assert any("brain runner" in line for line in lines)   # how to publish, for --site
     assert project.git(remote_root / "team" / "b.git", "rev-parse", "main").returncode == 0
     root = tmp_path / "b"
     assert project.load(root).config["base_url"] == "team.pages.example.com/b"
@@ -179,8 +179,7 @@ def test_site_ci_writes_the_ci_file_and_shows_runner_steps(tmp_path, capsys):
     init(tmp_path / "b", remote="https://gitlab.example.com/team/b.git")
     assert main(["--root", str(tmp_path / "b"), "site", "--ci", "https://team.pages.example.com/b"]) == 0
     out = capsys.readouterr().out
-    assert "https://gitlab.example.com/team/b/-/settings/ci_cd" in out and "New project runner" in out
-    assert "--url https://gitlab.example.com" in out
+    assert "https://gitlab.example.com/team/b/-/settings/ci_cd" in out and "brain runner" in out
     ci = (tmp_path / "b" / ".gitlab-ci.yml").read_text()
     assert "command -v brain" in ci and "$BRAIN site" in ci
     assert project.load(tmp_path / "b").config["base_url"] == "team.pages.example.com/b"
@@ -202,3 +201,36 @@ def test_recipe_exclude(tmp_path, wiki):
                 tmp_path, push=False)
     v = tmp_path / "b" / "vault" / "proj"
     assert (v / "index.md").is_file() and not (v / "Scratch.md").exists() and not (v / "Notes").exists()
+
+
+def test_runner_writes_ci_file_and_setup_script(tmp_path, capsys):
+    import shutil
+    import subprocess
+    from brain import runner
+    from brain.init import init
+    init(tmp_path / "b", remote="git@gitlab.example.com:team/b.git")
+    with pytest.raises(BrainError, match="must be one of"):
+        runner.setup(project.load(tmp_path / "b"), executor="kubernetes")
+    assert main(["--root", str(tmp_path / "b"), "runner"]) == 0
+    out = capsys.readouterr().out
+    assert "https://gitlab.example.com/team/b/-/settings/ci_cd" in out and "New project runner" in out
+    assert "written now" in out and (tmp_path / "b" / ".gitlab-ci.yml").is_file()
+    script = tmp_path / "b" / ".brain" / "setup-runner.sh"
+    text = script.read_text()
+    assert 'GITLAB="https://gitlab.example.com"' in text and 'EXECUTOR="${EXECUTOR:-docker}"' in text
+    assert "read -rsp" in text and "--tls-ca-file" in text
+    bash = shutil.which("bash")
+    if bash:
+        assert subprocess.run([bash, "-n", str(script)], capture_output=True).returncode == 0
+    # A second run keeps the CI file, and a shell runner asks for brain and node instead of Docker.
+    main(["--root", str(tmp_path / "b"), "runner", "--executor", "shell"])
+    assert "is there" in capsys.readouterr().out
+    assert 'EXECUTOR="${EXECUTOR:-shell}"' in script.read_text()
+
+
+def test_runner_needs_a_remote(tmp_path):
+    from brain import runner
+    from brain.init import init
+    init(tmp_path / "b")
+    with pytest.raises(BrainError, match="no GitLab project yet"):
+        runner.setup(project.load(tmp_path / "b"))

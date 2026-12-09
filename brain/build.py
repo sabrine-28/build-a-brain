@@ -270,7 +270,7 @@ CI = """\
 # build-a-brain, "Publish the site"):
 # - shell runner on a machine where `brain` and Node 22 are installed: uses that brain;
 # - docker runner: node:22, and pip installs BUILD_A_BRAIN (a private repository needs a
-#   read token in that URL, through a masked CI variable).
+#   read token: add it as a masked CI variable GITHUB_TOKEN, used for github.com).
 pages:
 {tags}  image: node:22
   variables:
@@ -283,7 +283,11 @@ pages:
         if ! python3 -c "import ensurepip" > /dev/null 2>&1 && command -v apt-get > /dev/null; then
           apt-get update -qq && apt-get install -y -qq python3-venv > /dev/null
         fi
-        python3 -m venv .brain-venv && .brain-venv/bin/pip install --quiet "$BUILD_A_BRAIN"
+        SPEC="$BUILD_A_BRAIN"
+        if [ -n "$GITHUB_TOKEN" ]; then
+          SPEC=$(printf '%s' "$SPEC" | sed "s#https://github.com/#https://x-access-token:$GITHUB_TOKEN@github.com/#")
+        fi
+        python3 -m venv .brain-venv && .brain-venv/bin/pip install --quiet "$SPEC"
         BRAIN=.brain-venv/bin/brain
       fi
       $BRAIN site
@@ -293,15 +297,10 @@ pages:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 """
 
-RUNNER_STEPS = """\
-To publish the site{at}, give this brain a runner (once):
-  1. In GitLab: {settings} -> Runners -> New project runner. Tick "Run untagged jobs"
-     (or tag it and set `brain config runner_tag <tag>` before building), then copy the token.
-  2. On a machine that stays on, with build-a-brain and Node 22 installed:
-       gitlab-runner register --url {gitlab} --token <token> --executor shell
-     (or --executor docker --docker-image node:22: it then pip installs BUILD_A_BRAIN).
-  3. Push anything (`brain sync`); after the first pipeline, Deploy -> Pages shows the address.
-  Details: build-a-brain README, section "Publish the site"."""
+RUNNER_STEPS = """To publish the site{at}, the brain needs a runner. In the brain, run:
+    brain runner
+It tells you where to get the token in GitLab ({settings}) and writes a script
+that sets the runner up on the machine that will build the site."""
 
 
 def _write_ci(brain: project.Brain, runner_tag: str | None) -> str:
@@ -323,8 +322,11 @@ def _tool_spec() -> str:
     or the released package."""
     here = Path(__file__).resolve().parent.parent
     url = git(here, "remote", "get-url", "origin").stdout.strip()
-    ref = git(here, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-    if not url or not ref or ref == "HEAD":
+    # The repository's default branch, not whichever branch this copy is on: a working
+    # branch disappears once it is merged.
+    head = git(here, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").stdout.strip()
+    ref = head.split("/", 1)[1] if "/" in head else "main"
+    if not url:
         return "build-a-brain"
     m = re.match(r"^(?:ssh://)?git@([^:/]+)[:/](.+)$", url)
     if m:
