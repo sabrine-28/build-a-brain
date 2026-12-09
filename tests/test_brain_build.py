@@ -169,7 +169,7 @@ def test_failed_build_leaves_nothing(tmp_path):
 def test_cli_example_and_build(tmp_path, wiki, capsys):
     assert main(["build", "--example"]) == 0
     example = yaml.safe_load(capsys.readouterr().out)
-    assert example["name"] and example["applications"][0]["path"] == "docs"
+    assert example["name"] and example["applications"][0]["label"] == "My tool"
     assert main(["build", "cli-brain", "--repo", str(wiki), "--no-push"]) == 0
     assert (tmp_path / "cli-brain" / "vault" / "proj" / "index.md").is_file()
 
@@ -184,3 +184,14 @@ def test_site_ci_writes_the_ci_file_and_shows_runner_steps(tmp_path, capsys):
     ci = (tmp_path / "b" / ".gitlab-ci.yml").read_text()
     assert "command -v brain" in ci and "$BRAIN site" in ci
     assert project.load(tmp_path / "b").config["base_url"] == "team.pages.example.com/b"
+
+
+def test_application_defaults_to_its_docs_folder(tmp_path, app_repo):
+    build.build(build.merge({"name": "b"}, applications=[str(app_repo)]), tmp_path, push=False)
+    v = tmp_path / "b" / "vault" / "applications" / "my-tool"
+    assert "my-tool docs" in (v / "index.md").read_text()    # docs/README.md is the page
+    assert not (v / "src").exists() and not (v / "docs").exists()
+    assert project.load(tmp_path / "b").source("my-tool")["path"] == "docs"
+    # path: . takes the whole repository
+    build.build({"name": "c", "applications": [{"url": str(app_repo), "path": "."}]}, tmp_path, push=False)
+    assert (tmp_path / "c" / "vault" / "applications" / "my-tool" / "docs" / "usage.md").is_file()

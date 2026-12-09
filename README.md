@@ -75,7 +75,7 @@ brain site --serve                          # http://localhost:8080
 | `<name>` | `name:` | Repository and folder name |
 | `--title` | `title:` | Name shown on the site (default: the name) |
 | `--repo` | `sources:` | A wiki or repository, into its own top-level folder |
-| `--application` | `applications:` | Docs of software the team uses, under `applications/<name>/`. With `path: docs`, only that folder |
+| `--application` | `applications:` | Docs of software the team uses, under `applications/<name>/`: the repository's `docs/` folder if it has one (its README becomes the application's page), else all of it. `path:` picks another folder; `path: .` takes all of it |
 | `--source` | `sources:` | A local folder or file. On the command line a file goes under `files/<name>/` |
 | `--database aiida:<profile> --share <group>` | `connections:` | An AiiDA profile for the Datasets page |
 | `--site` | `site:` | Where the site is published; also writes a GitLab Pages CI file |
