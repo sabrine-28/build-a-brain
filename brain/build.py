@@ -7,7 +7,8 @@
 A recipe has the same keys as a brain's brain.yml, plus the brain's `name`:
 
     name, title, site, gitlab_group
-    sources       wikis, repositories, folders or files   (url, folder, label, branch, path)
+    sources       wikis, repositories, folders or files   (url, folder, label, branch, path,
+                  exclude: pages "Page", folders "Folder/", patterns "Drafts/*")
     applications  docs of software the team uses (same keys; folder applications/<name>;
                   a repository's docs/ folder by default, `path: .` for all of it)
     connections   AiiDA profiles for the Datasets page    (kind: aiida, profile, user, share,
@@ -52,6 +53,7 @@ title: Materials brain                 # shown on the site
 sources:                               # wikis, repositories, folders or single files
   - url: https://gitlab.example.com/my-group/my-project.wiki.git
     label: My project wiki
+    exclude: [Sandbox, Drafts/]        # pages and folders (Folder/) not to import
   - url: ../literature                 # .md pages; PDFs and images as attachments
     folder: literature
 
@@ -198,7 +200,8 @@ def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = 
         for s in recipe["sources"]:
             out.append(sources.add(brain, s["url"], sid=s["id"], folder=s["folder"], label=s.get("label"),
                                    branch=s.get("branch"), wiki_urls=s.get("wiki_urls"), path=s.get("path"),
-                                   docs_first=s["folder"].startswith("applications/")))
+                                   docs_first=s["folder"].startswith("applications/"),
+                                   exclude=s.get("exclude")))
             brain = project.load(folder)
         for c in recipe["connections"]:
             out.append(connections.connect_aiida(brain, profile=c["profile"], user=c["user"], share=c["share"],

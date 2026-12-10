@@ -30,7 +30,8 @@ def cmd_init(args) -> int:
 def cmd_add(args) -> int:
     brain = project.load(args.root)
     print(sources.add(brain, args.source, sid=args.id, folder=args.folder, label=args.label,
-                      branch=args.branch, wiki_urls=args.wiki_url, path=args.path, dry_run=args.dry_run))
+                      branch=args.branch, wiki_urls=args.wiki_url, path=args.path,
+                      exclude=args.exclude, dry_run=args.dry_run))
     if not args.dry_run:
         print("Run `brain sync` to share it.")
     return 0
@@ -178,6 +179,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--label", help="name shown on the site (default: the folder)")
     p.add_argument("--branch", help="branch to import (default: the source's default)")
     p.add_argument("--path", help="import only this folder of the source (e.g. docs)")
+    p.add_argument("--exclude", action="append", metavar="PAGE",
+                   help='a page ("Sandbox"), folder ("Drafts/") or pattern not to import (repeatable)')
     p.add_argument("--wiki-url", action="append", help="web address prefix of the wiki's pages, "
                    "if it cannot be worked out from the git URL (repeatable)")
     p.add_argument("--dry-run", action="store_true", help="show what would be imported")

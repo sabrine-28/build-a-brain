@@ -72,7 +72,8 @@ CONFIG_HEADER = """\
 # base_url     where the site is published, without https:// (blank: local only)
 # sources      wikis and repositories pages were imported from (`brain add`)
 #   id, url, folder (vault folder the pages went into), label, wiki_urls (links
-#   starting with these are rewritten to the imported copy)
+#   starting with these are rewritten to the imported copy), exclude (pages "Page",
+#   folders "Folder/" or patterns not imported; also applies to `brain update`)
 # connections  databases the brain reads from (`brain connect`)
 #   aiida: profile, user, share (AiiDA groups), exporter (optional)
 """

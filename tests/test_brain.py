@@ -303,3 +303,24 @@ def test_site_search_suggestions_come_from_brain_yml(brain_dir):
     b.config["search_suggestions"] = ["setup", "k-points"]
     layout = (site.prepare(b, site.template()) / "quartz.layout.ts").read_text(encoding="utf-8")
     assert 'suggestions: ["setup", "k-points"]' in layout
+
+
+def test_add_and_update_leave_out_excluded_pages(brain_dir, wiki):
+    b = project.load(brain_dir)
+    sources.add(b, str(wiki), folder="team-wiki", wiki_urls=[URL], exclude=["Scratch", "Notes/", "software"])
+    v = brain_dir / "vault" / "team-wiki"
+    assert not (v / "Scratch.md").exists() and not (v / "Notes").exists() and not (v / "Software.md").exists()
+    assert (v / "Guides" / "Getting-started.md").is_file()
+    assert project.load(brain_dir).source("proj-wiki")["exclude"] == ["Scratch", "Notes/", "software"]
+    # Excluding a page later: no more updates to it, and it is not reported as deleted.
+    b = project.load(brain_dir)
+    b.source("proj-wiki")["exclude"].append("Guides/Installing")
+    b.save_config()
+    (wiki / "Guides" / "Installing.md").write_text("Changed in the wiki.\n")
+    (wiki / "Scratch.md").write_text("Still scratch.\n")
+    commit_all(wiki)
+    r = sources.update(project.load(brain_dir), "proj-wiki")
+    # The page linking to it is refreshed: its link no longer points at an imported copy.
+    assert r.refreshed == ["team-wiki/Guides/Getting-started.md"]
+    assert r.added == [] and r.gone_upstream == []
+    assert "Changed in the wiki" not in (v / "Guides" / "Installing.md").read_text()

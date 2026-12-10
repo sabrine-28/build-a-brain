@@ -195,3 +195,10 @@ def test_application_defaults_to_its_docs_folder(tmp_path, app_repo):
     # path: . takes the whole repository
     build.build({"name": "c", "applications": [{"url": str(app_repo), "path": "."}]}, tmp_path, push=False)
     assert (tmp_path / "c" / "vault" / "applications" / "my-tool" / "docs" / "usage.md").is_file()
+
+
+def test_recipe_exclude(tmp_path, wiki):
+    build.build({"name": "b", "sources": [{"url": str(wiki), "exclude": ["Scratch", "Notes/"]}]},
+                tmp_path, push=False)
+    v = tmp_path / "b" / "vault" / "proj"
+    assert (v / "index.md").is_file() and not (v / "Scratch.md").exists() and not (v / "Notes").exists()

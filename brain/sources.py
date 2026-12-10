@@ -22,6 +22,7 @@ site cannot serve a page and a folder at one address.
 from __future__ import annotations
 
 import datetime as dt
+import fnmatch
 import hashlib
 import re
 import shutil
@@ -139,8 +140,11 @@ def plan_import(snapshot: Snapshot, source: dict) -> Plan:
     plan = Plan()
     pages: dict[str, str] = {}   # lower-case key -> key (without .md)
     assets: dict[str, str] = {}  # lower-case path -> path
+    excluded = excluder(source.get("exclude"))
     for rel in snapshot.files:
         if any(part.startswith(".") for part in rel.split("/")):
+            continue
+        if excluded(rel):
             continue
         if rel.lower().endswith(".md"):
             pages[rel[:-3].lower()] = rel[:-3]
@@ -179,6 +183,30 @@ def plan_import(snapshot: Snapshot, source: dict) -> Plan:
         plan.files[f"{folder}/index.md"] = _folder_page(source, label, keys, assets, page_path)
         plan.origin[f"{folder}/index.md"] = "(folder page written by brain)"
     return plan
+
+
+def excluder(patterns):
+    """A test for paths in the source (e.g. "Notes/Draft.md") that `exclude` leaves out.
+
+    "Page" leaves out Page.md; "Folder/" leaves out everything in Folder (a page named like
+    the folder, Folder.md, stays unless listed too); patterns with * ? [ ] match page
+    names (without .md) and file paths. Case does not matter, and spaces and hyphens are
+    the same, as in GitLab wikis."""
+    pats = [str(p).strip().lower().replace(" ", "-") for p in patterns or [] if str(p).strip()]
+    if not pats:
+        return lambda rel: False
+
+    def test(rel: str) -> bool:
+        path = rel.lower().replace(" ", "-")
+        name = path[:-3] if path.endswith(".md") else path
+        for p in pats:
+            if p.endswith("/"):
+                if path.startswith(p):
+                    return True
+            elif fnmatch.fnmatchcase(name, p) or fnmatch.fnmatchcase(path, p):
+                return True
+        return False
+    return test
 
 
 def _link_line(text: str, target: str) -> str:
@@ -240,7 +268,8 @@ def sha(data: bytes) -> str:
 
 def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = None,
         label: str | None = None, branch: str | None = None, wiki_urls: list[str] | None = None,
-        path: str | None = None, docs_first: bool = False, dry_run: bool = False) -> str:
+        path: str | None = None, docs_first: bool = False, exclude: list[str] | None = None,
+        dry_run: bool = False) -> str:
     """Import a source into a new vault folder. With docs_first (applications), a
     repository that has a docs/ folder is imported from there unless `path` is given;
     path "." imports the whole repository."""
@@ -269,6 +298,8 @@ def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = 
         source["branch"] = branch
     if path:
         source["path"] = path.strip("/")
+    if exclude:
+        source["exclude"] = list(exclude)
     urls = wiki_urls or wiki_urls_for(remote) or wiki_urls_for(url)
     if urls:
         source["wiki_urls"] = urls
@@ -358,7 +389,9 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         else:
             writes[rel] = data
             report.refreshed.append(rel)
-    report.gone_upstream = sorted(set(files) - set(plan.files))
+    excluded = excluder(source.get("exclude"))
+    report.gone_upstream = sorted(rel for rel in set(files) - set(plan.files)
+                                  if not excluded(files[rel].get("from", "")))
     if dry_run:
         return report
     for rel, data in writes.items():
