@@ -262,6 +262,12 @@ def _rewrite_links(key, body, urls, pages, assets, page_path, folder, plan) -> s
 # ------------------------------------------------------------------ add / update
 
 
+def short(version: str) -> str:
+    """A version to show: a git commit's first 7 characters; a folder or file's whole id
+    (folder-<hash>, file-<hash>), since its start is the same every time."""
+    return version if version.startswith(("folder-", "file-")) else version[:7]
+
+
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -269,10 +275,11 @@ def sha(data: bytes) -> str:
 def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = None,
         label: str | None = None, branch: str | None = None, wiki_urls: list[str] | None = None,
         path: str | None = None, docs_first: bool = False, exclude: list[str] | None = None,
-        dry_run: bool = False) -> str:
+        link: bool = True, dry_run: bool = False) -> str:
     """Import a source into a new vault folder. With docs_first (applications), a
     repository that has a docs/ folder is imported from there unless `path` is given;
-    path "." imports the whole repository."""
+    path "." imports the whole repository. With link, the new folder is linked from its
+    parent folder's page, or from the home page for a top-level folder."""
     sid = sid or default_id(url)
     folder = folder or default_folder(url)
     if brain.source(sid):
@@ -310,7 +317,7 @@ def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = 
     plan = plan_import(snapshot, source)
     pages = sum(p.endswith(".md") for p in plan.files)
     summary = (f"{sid}: {pages} pages and {len(plan.files) - pages} files from {url} "
-               f"@ {snapshot.commit[:7]} into vault/{folder}/")
+               f"@ {short(snapshot.commit)} into vault/{folder}/")
     if dry_run:
         return summary + " (dry run, nothing written)"
     for rel, data in plan.files.items():
@@ -323,7 +330,39 @@ def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = 
     brain.save_config()
     brain.save_lock()
     note = f"; {len(plan.broken)} links in the source point nowhere" if plan.broken else ""
-    return summary + note
+    linked = link_from_parent(brain, folder, source["label"]) if link else None
+    return summary + note + (f"; linked from {linked}" if linked else "")
+
+
+HOME_ROW_RE = re.compile(r"^\| \[Datasets\]\(datasets/index\.md\) \|.*$", re.MULTILINE)
+
+
+def link_from_parent(brain: Brain, folder: str, label: str) -> str | None:
+    """Link vault/<folder>/ from its parent folder's page (created if missing), or, for a
+    top-level folder, from the home page: a row in its "What is here" table, else a list
+    line. Adds only; a page that already links there is left alone. Returns the page."""
+    target = f"{folder}/index.md"
+    if not (brain.vault / target).exists():
+        return None
+    parent = folder.rsplit("/", 1)[0] if "/" in folder else ""
+    page = brain.vault / (f"{parent}/index.md" if parent else "index.md")
+    if not page.exists():
+        page.parent.mkdir(parents=True, exist_ok=True)
+        title = parent.rsplit("/", 1)[-1].replace("-", " ").replace("_", " ").capitalize()
+        page.write_text(f"---\ntitle: {title}\n---\n", encoding="utf-8", newline="\n")
+    text = page.read_text(encoding="utf-8")
+    if f"]({target})" in text or f"](<{target}>)" in text:
+        return None
+    dest = f"<{target}>" if re.search(r"[\s()<>]", target) else target
+    row = HOME_ROW_RE.search(text) if not parent else None
+    if row:
+        text = text[:row.start()] + f"| [{label}]({dest}) | Imported with `brain add` |\n" + text[row.start():]
+    else:
+        last = text.rstrip("\n").rsplit("\n", 1)[-1]
+        gap = "\n" if last.startswith("- ") or last.startswith("---") else "\n\n"
+        text = text.rstrip("\n") + gap + f"- [{label}]({dest})\n"
+    page.write_text(text, encoding="utf-8", newline="\n")
+    return page.relative_to(brain.root).as_posix()
 
 
 @dataclass
@@ -340,8 +379,8 @@ class UpdateReport:
 
     def lines(self) -> list[str]:
         if self.old == self.new and not (self.added or self.refreshed):
-            return [f"{self.sid}: up to date ({self.new[:7]})"]
-        out = [f"{self.sid}: {self.old[:7]} -> {self.new[:7]}"]
+            return [f"{self.sid}: up to date ({short(self.new)})"]
+        out = [f"{self.sid}: {short(self.old)} -> {short(self.new)}"]
         for title, items in (("added", self.added), ("refreshed", self.refreshed),
                              ("changed in the source but edited in the brain (brain's copy kept)",
                               self.kept_edited),

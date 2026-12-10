@@ -324,3 +324,32 @@ def test_add_and_update_leave_out_excluded_pages(brain_dir, wiki):
     assert r.refreshed == ["team-wiki/Guides/Getting-started.md"]
     assert r.added == [] and r.gone_upstream == []
     assert "Changed in the wiki" not in (v / "Guides" / "Installing.md").read_text()
+
+
+def test_add_links_the_new_folder(brain_dir, tmp_path):
+    def notes(name):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "README.md").write_text(f"{name}.\n")
+        return str(d)
+    v = brain_dir / "vault"
+    # Top level: a row in the home page's table, before Datasets.
+    msg = sources.add(project.load(brain_dir), notes("wiki"), folder="team-wiki", label="Team wiki")
+    assert "linked from vault/index.md" in msg
+    home = (v / "index.md").read_text()
+    assert home.index("| [Team wiki](team-wiki/index.md) |") < home.index("| [Datasets](datasets/index.md) |")
+    # Nested, parent page missing: it is created with a title, then the line added.
+    sources.add(project.load(brain_dir), notes("tool"), folder="applications/tool", label="Tool")
+    apps = (v / "applications" / "index.md").read_text()
+    assert "title: Applications" in apps and "- [Tool](applications/tool/index.md)" in apps
+    # Nested, parent page with a list: the line goes at the end; your text stays.
+    sources.add(project.load(brain_dir), notes("setup"), folder="applications/tool-setup",
+                label="Setting up the tool")
+    apps = (v / "applications" / "index.md").read_text()
+    assert apps.endswith("- [Tool](applications/tool/index.md)\n"
+                         "- [Setting up the tool](applications/tool-setup/index.md)\n")
+    # Already linked: left alone. --no-link: nothing added.
+    assert sources.link_from_parent(project.load(brain_dir), "applications/tool", "Tool") is None
+    before = (v / "index.md").read_text()
+    sources.add(project.load(brain_dir), notes("quiet"), folder="quiet", link=False)
+    assert (v / "index.md").read_text() == before

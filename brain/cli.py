@@ -33,7 +33,7 @@ def cmd_add(args) -> int:
     brain = project.load(args.root)
     print(sources.add(brain, args.source, sid=args.id, folder=args.folder, label=args.label,
                       branch=args.branch, wiki_urls=args.wiki_url, path=args.path,
-                      exclude=args.exclude, dry_run=args.dry_run))
+                      exclude=args.exclude, link=not args.no_link, dry_run=args.dry_run))
     if not args.dry_run:
         print("Run `brain sync` to share it.")
     return 0
@@ -149,7 +149,7 @@ def cmd_status(args) -> int:
     for s in brain.sources():
         state = brain.lock.get("sources", {}).get(s["id"], {})
         print(f"  {s['id']:<24} vault/{s['folder']}/  from {s['url']}  "
-              f"@ {state.get('commit', '')[:7]} ({state.get('imported', 'never')})")
+              f"@ {sources.short(state.get('commit', ''))} ({state.get('imported', 'never')})")
     print("Connections:" if brain.connections() else "Connections: none (`brain connect aiida ...`)")
     for c in brain.connections():
         print(f"  {c['id']:<24} {c['kind']} profile {c.get('profile')}, shares {', '.join(c.get('share', []))}")
@@ -199,6 +199,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--label", help="name shown on the site (default: the folder)")
     p.add_argument("--branch", help="branch to import (default: the source's default)")
     p.add_argument("--path", help="import only this folder of the source (e.g. docs)")
+    p.add_argument("--no-link", action="store_true", help="don't link the new folder from its "
+                   "parent folder's page (or the home page)")
     p.add_argument("--exclude", action="append", metavar="PAGE",
                    help='a page ("Sandbox"), folder ("Drafts/") or pattern not to import (repeatable)')
     p.add_argument("--wiki-url", action="append", help="web address prefix of the wiki's pages, "
