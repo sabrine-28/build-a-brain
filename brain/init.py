@@ -34,8 +34,8 @@ links.
 |---|---|
 | [Datasets](datasets/index.md) | Results from the databases this brain is connected to |
 
-Imported sources get their own folder (`brain add`). Add them to this table by hand:
-`brain` never edits pages you wrote.
+Imported sources get their own folder, and `brain add` adds a row here for each.
+It only adds: rows and text you write stay as they are.
 """
 
 DATASETS = """\

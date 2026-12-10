@@ -201,7 +201,7 @@ def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = 
             out.append(sources.add(brain, s["url"], sid=s["id"], folder=s["folder"], label=s.get("label"),
                                    branch=s.get("branch"), wiki_urls=s.get("wiki_urls"), path=s.get("path"),
                                    docs_first=s["folder"].startswith("applications/"),
-                                   exclude=s.get("exclude")))
+                                   exclude=s.get("exclude"), link=False))
             brain = project.load(folder)
         for c in recipe["connections"]:
             out.append(connections.connect_aiida(brain, profile=c["profile"], user=c["user"], share=c["share"],
@@ -257,10 +257,10 @@ def _write_home(brain: project.Brain) -> None:
     home = brain.vault / "index.md"
     text = home.read_text(encoding="utf-8")
     text = re.sub(r"\| \[Datasets\]\(datasets/index\.md\) \|[^\n]*", "\n".join(rows), text, count=1)
-    text = text.replace("Imported sources get their own folder (`brain add`). Add them to this table by hand:\n"
-                        "`brain` never edits pages you wrote.",
-                        "Sources added later get their own folder (`brain add`); add them to this table\n"
-                        "by hand: `brain` never edits pages you wrote.")
+    text = text.replace("Imported sources get their own folder, and `brain add` adds a row here for each.\n"
+                        "It only adds: rows and text you write stay as they are.",
+                        "Sources added later get their own folder, and `brain add` adds a row here for\n"
+                        "each. It only adds: rows and text you write stay as they are.")
     home.write_text(text, encoding="utf-8", newline="\n")
 
 
