@@ -204,7 +204,7 @@ Where cron has no other way to sign in to GitLab, use the brain's SSH address
 |---|---|
 | Write or edit pages | Edit `vault/` (in Obsidian or any editor), then `brain sync` |
 | Bring in what changed in the sources | `brain update`, then `brain sync` |
-| Add another wiki, repository or folder | `brain add <url or folder> --label "..."`, then `brain sync` |
+| Add another wiki, repository or folder | `brain add <url or folder> --label "..."` (add `--folder applications/<name>` to file it under Applications), then `brain sync`. The new folder is linked from its parent page, or from the home page |
 | Get everyone else's changes | `brain sync` |
 | Join a brain someone else made | `git clone <its git URL>`, `cd` into it, `brain sync` from then on |
 | See what is waiting | `brain status` |
@@ -287,7 +287,7 @@ brain sync
 | `brain build <recipe or name> ...` | Makes a new brain in a new repository in one step |
 | `brain config [<key> <value>]` | Your settings: `gitlab`, `group`, `pages` (Pages domain), and an optional CI `runner_tag` |
 | `brain init <folder>` | Creates an empty brain: `brain.yml`, `vault/` with a home page and a Datasets page, Obsidian settings, a first commit |
-| `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it, `--exclude` for pages not to import). Never touches existing pages |
+| `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it, `--exclude` for pages not to import) and links it from its parent folder's page or the home page (`--no-link` skips that). Changes no existing page except adding that link |
 | `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |
 | `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
 | `brain remove <id>` | Forgets a source. Its pages stay in the brain |
