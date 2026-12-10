@@ -172,6 +172,7 @@ def plan_import(snapshot: Snapshot, source: dict) -> Plan:
         existing, body = split_front_matter(text)
         body = TOC_RE.sub("", body)
         body = _rewrite_links(key, body, urls, pages, assets, page_path, folder, plan)
+        body = _inline_linked_svgs(body, snapshot, urls, pages, assets, page_path, folder, plan)
         title = label if key.lower() == home else title_for(key, label)
         front = {**existing, "title": existing.get("title") or title,
                  "source": source["id"], "source_path": f"{key}.md"}
@@ -207,6 +208,46 @@ def excluder(patterns):
                 return True
         return False
     return test
+
+
+IMAGE_LINE_RE = re.compile(r"^[ \t]*!\[([^\]]*)\]\(<?([^)<>\s]+\.svg)>?\)[ \t]*$", re.MULTILINE | re.IGNORECASE)
+SVG_HREF_RE = re.compile(r'(<a\b[^>]*?\bhref=")([^"]+)(")')
+
+
+def _inline_linked_svgs(body, snapshot, urls, pages, assets, page_path, folder, plan) -> str:
+    """A page line showing an SVG image whose drawing has links (<a href>) gets the SVG
+    itself, so its boxes can be clicked on the site (an <img> cannot be). Links in the SVG
+    are relative to the SVG file, as when it is opened on its own, and are rewritten to the
+    imported pages. The inlined <svg> gets data-brain-inline, so its CSS can leave colours
+    to the site's theme (e.g. svg:not([data-brain-inline]) { --light: ... })."""
+    by_vault = {f"{folder}/{rel}": rel for rel in assets.values()}
+
+    def inline(m):
+        rel = by_vault.get(m.group(2))
+        data = snapshot.files.get(rel) if rel else None
+        if not data or b"<a " not in data:
+            return m.group(0)
+        svg = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        svg = re.sub(r"<\?xml[^>]*\?>|<!DOCTYPE[^>]*>|<!--.*?-->", "", svg, flags=re.S).strip()
+        svg_dir = rel.rsplit("/", 1)[0] if "/" in rel else ""
+
+        def href(h):
+            resolved = wiki_path(h.group(2), svg_dir, urls)
+            if resolved is None:
+                return h.group(0)
+            candidates, anchor = resolved
+            for cand in candidates:
+                if cand.lower() in pages:
+                    return h.group(1) + page_path(pages[cand.lower()]) + anchor + h.group(3)
+                if cand.lower() in assets:
+                    return h.group(1) + f"{folder}/{assets[cand.lower()]}" + anchor + h.group(3)
+            plan.broken.append(f"{rel}: {h.group(2)}")
+            return h.group(0)
+        svg = SVG_HREF_RE.sub(href, svg)
+        svg = re.sub(r"<svg\b", "<svg data-brain-inline", svg, count=1)
+        # One HTML block: Markdown ends it at a blank line.
+        return re.sub(r"\n[ \t]*\n+", "\n", svg)
+    return IMAGE_LINE_RE.sub(inline, body)
 
 
 def _link_line(text: str, target: str) -> str:

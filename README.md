@@ -11,34 +11,232 @@ link.
 edited there. `brain update` brings in what is new in a source without overwriting your
 edits, and `brain sync` shares the brain between team members.
 
-## Install
+- [Walkthrough: from nothing to a published brain](#walkthrough-from-nothing-to-a-published-brain)
+- [When something goes wrong](#when-something-goes-wrong)
+- [Reference](#reference): recipes, commands, publishing by hand, AiiDA, files
+
+---
+
+## Walkthrough: from nothing to a published brain
+
+The steps below take a brain from nothing to a website on GitLab Pages that rebuilds
+after every change, with AiiDA results on its Datasets page. Examples use
+`gitlab.example.com`, the group `my-group` and the brain `my-brain`: use your own.
+
+### What you need
+
+- **On your computer:** Python 3.10+, git, [Node.js](https://nodejs.org) 22+ (only to
+  see the site locally), and a GitLab account that can create projects in a group (or
+  your own account).
+- **For the permanent website:** a Linux machine that stays on (a workstation or
+  server) with [GitLab Runner](https://docs.gitlab.com/runner/install/) and Docker, and
+  sudo on it.
+- **For AiiDA results:** the machine where your AiiDA profile runs.
+
+### Step 1. Install build-a-brain
 
 ```bash
 pip install "build-a-brain @ git+https://github.com/sabrine-28/build-a-brain.git"
-pip install "build-a-brain[aiida] @ git+https://github.com/sabrine-28/build-a-brain.git"   # with AiiDA
+brain --help
 ```
 
-Needs Python 3.10+ and git. `brain site` (the website) also needs
-[Node.js](https://nodejs.org) 22 or newer; the first build installs Quartz's packages
-once into `~/.cache/build-a-brain`.
+If `brain` is not found, the folder pip installs commands into is not on your `PATH`
+(on Windows, activate the Python environment you installed into).
 
-## Build a brain in one step
+### Step 2. Tell brain where brains go (once)
 
-Tell `brain` once where new brains go (kept in `~/.config/build-a-brain/config.yml`,
-never in a brain):
+These are personal settings, kept in `~/.config/build-a-brain/config.yml` and never in a
+brain:
 
 ```bash
-brain config gitlab https://gitlab.example.com
-brain config group my-group
+brain config gitlab https://gitlab.example.com     # your GitLab
+brain config group my-group                        # account or group new brains go into
+brain config pages pages.example.com               # your GitLab Pages domain (optional)
 ```
 
-Then build a brain from a recipe file, from the command line, or both:
+The Pages domain is the part after the group in a GitLab Pages address
+(`https://my-group.pages.example.com/...`). Ask whoever runs your GitLab, or look at the
+address of any Pages site there.
+
+### Step 3. Write a recipe
+
+A recipe says what goes into the brain. Start from the example, or copy this:
 
 ```bash
-brain build --example > my-brain.yml       # a commented recipe to edit
-brain build my-brain.yml --dry-run         # what would be built
+brain build --example > my-brain.yml
+```
+
+```yaml
+name: my-brain                      # the GitLab project, and the local folder
+title: My team's brain              # shown on the site
+search_suggestions: [setup, results, methods]   # offered under the home page's search box
+
+sources:                            # wikis, repositories, folders, files
+  - url: https://gitlab.example.com/my-group/my-project.wiki.git
+    folder: my-project              # where its pages go in the brain
+    label: My project wiki          # its name on the site
+    exclude: [Sandbox, Drafts/]     # pages and folders not to import
+
+applications:                       # software the team uses: its docs/ folder
+  - url: https://github.com/me/my-tool.git
+    label: My tool
+```
+
+More keys are in [Recipe keys and options](#recipe-keys-and-options).
+
+### Step 4. Build the brain
+
+See what will happen, then build:
+
+```bash
+brain build my-brain.yml --dry-run
 brain build my-brain.yml
 ```
+
+This creates the folder `my-brain`, imports every source into its own folder, writes a
+home page, and pushes to `https://gitlab.example.com/my-group/my-brain.git`. GitLab
+creates the project on that first push (where your GitLab allows it), using the sign-in
+git already has: no token. If anything fails before the push, the folder is removed and
+nothing is created on GitLab.
+
+### Step 5. Look at it on your computer
+
+```bash
+cd my-brain
+brain site --serve                  # http://localhost:8080; Ctrl+C to stop
+```
+
+The first time, this installs Quartz's packages (a few minutes); later builds take
+seconds. Open `vault/` in Obsidian to write pages; link them with `[[folder/page]]`.
+
+### Step 6. Publish it permanently
+
+A permanent site needs a **runner**: a program on a machine that stays on, which builds
+the site whenever the brain changes. Each brain can have its own. In the brain:
+
+```bash
+brain runner
+```
+
+It writes the CI file (`.gitlab-ci.yml`) if the brain has none, works out the site's
+address (with `brain config pages`), writes a setup script, and prints a numbered
+checklist for this brain. In short:
+
+1. **Copy the setup script to the runner's machine.** Keep the colon at the end of the
+   address, or `scp` makes a local copy instead:
+
+   ```bash
+   scp my-brain/.brain/setup-runner.sh <user>@<machine>:
+   ```
+
+2. **Run it there:**
+
+   ```bash
+   bash setup-runner.sh
+   ```
+
+   It checks GitLab Runner and Docker, makes the runner trust your GitLab's certificate
+   (including company certificate authorities, by fetching the missing ones), asks for
+   the token, checks it, registers the runner and checks it again. It uses sudo for
+   GitLab Runner's files.
+
+3. **Give it the token.** In GitLab, open the brain's project → Settings → CI/CD →
+   expand **Runners**:
+   - newer GitLab: **New project runner**, tick **Run untagged jobs**, **Create runner**,
+     copy the token (`glrt-...`);
+   - older GitLab: under **Specific runners**, copy the **registration token**.
+
+   Use the copy button, and paste the token into the script. It stays on that machine.
+   If pasting is awkward: `RUNNER_TOKEN='...' bash setup-runner.sh`.
+
+4. **Check the runner** shows on that page with a green dot. If other runners are
+   enabled for the project and take untagged jobs, they may build instead: disable them
+   for this project to use yours.
+
+5. **Only if the checklist asks for it:** while build-a-brain's repository is private,
+   each build needs a read-only token to install it. On GitHub: Settings → Developer
+   settings → Fine-grained tokens → Generate new token, only the build-a-brain
+   repository, Contents: read-only. In GitLab: Settings → CI/CD → Variables → Add
+   variable, key `GITHUB_TOKEN`, **Mask variable** ticked.
+
+6. **Start the first build** from the brain:
+
+   ```bash
+   brain sync
+   ```
+
+   Watch it in GitLab under Build → Pipelines. When it passes, the site is at
+   `https://my-group.pages.example.com/my-brain/` (Deploy → Pages shows the address).
+   From now on every `brain sync` rebuilds it.
+
+The address follows the GitLab project. To change the name in it, rename the project's
+path (Settings → General → Advanced → Change path), run
+`git remote set-url origin <new git URL>` and `brain runner` again. A different domain
+is a custom domain under Deploy → Pages.
+
+### Step 7. Share AiiDA results on the Datasets page
+
+On the machine where your AiiDA profile runs, no clone of the brain is needed:
+
+```bash
+pip install "build-a-brain[aiida] @ git+https://github.com/sabrine-28/build-a-brain.git"
+brain connect aiida --repo https://gitlab.example.com/my-group/my-brain.git \
+  --profile my-profile --user "Ada Lovelace" --share my-aiida-group
+```
+
+That saves the connection, writes your results, commits and pushes; the site rebuilds
+with them. The machine remembers the connection, so to keep the Datasets page up to date,
+run `brain push-results` (no arguments) from cron:
+
+```
+*/5 * * * *  brain push-results >> ~/brain-results.log 2>&1
+```
+
+It pushes to every brain this machine is connected to, only when something changed. Each
+person shares their own results; several people can push at the same time. With AiiDA in
+a container, run it inside: `docker exec <container> bash -lc 'brain push-results'`.
+Where cron has no other way to sign in to GitLab, use the brain's SSH address
+(`git@gitlab.example.com:my-group/my-brain.git`) for `--repo`.
+
+### Step 8. Everyday use
+
+| You want to | Do |
+|---|---|
+| Write or edit pages | Edit `vault/` (in Obsidian or any editor), then `brain sync` |
+| Bring in what changed in the sources | `brain update`, then `brain sync` |
+| Add another wiki, repository or folder | `brain add <url or folder> --label "..."` (add `--folder applications/<name>` to file it under Applications), then `brain sync`. The new folder is linked from its parent page, or from the home page |
+| Get everyone else's changes | `brain sync` |
+| Join a brain someone else made | `git clone <its git URL>`, `cd` into it, `brain sync` from then on |
+| See what is waiting | `brain status` |
+
+`brain update` never overwrites a page that was edited in the brain: it lists it
+instead. If two people change the same lines, `brain sync` stops and names the files: fix
+them and run `brain sync` again.
+
+---
+
+## When something goes wrong
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `brain: command not found` | pip's command folder isn't on your `PATH` | Activate the environment you installed into, or add its `bin` (`Scripts` on Windows) folder to `PATH` |
+| `brain build` says `repository: (none: local only ...)` | No `gitlab`/`group` settings | Step 2, or push by hand: `git remote add origin <git URL>` in the brain, then `brain sync` |
+| `fatal: not a git repository` | A git command ran outside the brain's folder | `cd` into the brain first |
+| The pipeline says **pending** / **stuck** | No runner has picked the job up | Check the runner is listed with a green dot (step 6.4); if it has a tag, the CI file needs the same tag under `tags:` |
+| `x509: certificate signed by unknown authority`, or curl errors 60/77 in the setup script | The runner's machine doesn't trust your GitLab's certificate | Run the setup script again: it fetches the missing certificate authorities. If it still stops, ask IT for the company root certificate |
+| `Verifying runner... is removed` / `403 Forbidden` | GitLab doesn't know the token | Use a fresh token, copied with the copy button; the script shows its start and length so a bad paste is visible |
+| `scp` made a file called `user@machine` next to the script | The address had no colon at the end | Delete that file and use `<user>@<machine>:` |
+| The build fails at installing build-a-brain | No access to build-a-brain's repository | Add the `GITHUB_TOKEN` variable (step 6.5), or check the runner's machine can reach github.com |
+| GitLab says the variable "can't be masked" | Older GitLab masks only some characters | Use a classic GitHub token (Tokens (classic), only the `repo` scope, short expiry) |
+| A page you excluded is still in the brain | It was imported before you excluded it | Delete it in `vault/`, then `brain sync`; `brain update` won't bring it back |
+
+---
+
+## Reference
+
+### Recipe keys and options
+
+`brain build` takes a recipe, command-line options, or both:
 
 ```bash
 brain build my-brain \
@@ -48,28 +246,6 @@ brain build my-brain \
   --database aiida:my-profile --share my-group
 ```
 
-`brain build`:
-
-1. creates `./my-brain` with an empty vault;
-2. imports every source into its own folder;
-3. connects the AiiDA profile and writes its runs to the Datasets page (where AiiDA is
-   installed);
-4. writes a home page listing the folders, and, with `--site`, a GitLab Pages CI file;
-5. pushes to `<gitlab>/<group>/my-brain.git`. GitLab creates the project on that first
-   push (where the server allows it), using the sign-in git already has: no token.
-
-If a step fails before the push, the folder is removed and nothing is created on GitLab.
-`--no-push` builds it on your computer only.
-
-Then look at it:
-
-```bash
-cd my-brain
-brain site --serve                          # http://localhost:8080
-```
-
-### Recipe keys and options
-
 | Option | Recipe key | What it adds |
 |---|---|---|
 | `<name>` | `name:` | Repository and folder name |
@@ -77,140 +253,51 @@ brain site --serve                          # http://localhost:8080
 | `--repo` | `sources:` | A wiki or repository, into its own top-level folder |
 | `--application` | `applications:` | Docs of software the team uses, under `applications/<name>/`: the repository's `docs/` folder if it has one (its README becomes the application's page), else all of it. `path:` picks another folder; `path: .` takes all of it |
 | `--source` | `sources:` | A local folder or file. On the command line a file goes under `files/<name>/` |
-| `--database aiida:<profile> --share <group>` | `connections:` | An AiiDA profile for the Datasets page |
-| `--site` | `site:` | Where the site is published; also writes a GitLab Pages CI file |
+| `--database aiida:<profile> --share <group>` | `connections:` | An AiiDA profile for the Datasets page (where AiiDA is installed) |
+| `--site` | `site:` | Where the site is published; also writes the GitLab Pages CI file |
 | `--group` | `gitlab_group:` | Another account or group than your setting |
+| `--no-push` | | Build on your computer only |
 | | `exclude:` (per source) | Pages (`Sandbox`), folders (`Drafts/`) or patterns (`Notes/*`) not to import, now or in later updates |
 | | `search_suggestions:` | Words offered under the search box on the home page |
 
 The command line wins for name, title, site and group; sources and connections from both
 are added together. Local paths in a recipe are relative to the recipe file. A source can
-also have `branch:`, `label:` (its name on the site), `id:` and `exclude:`.
+also have `branch:`, `label:`, `id:`, `path:` and `exclude:`.
 
-```yaml
-sources:
-  - url: https://gitlab.example.com/my-group/my-project.wiki.git
-    exclude: [Sandbox, Getting-started, Drafts/]
-```
+`exclude`: `Page` leaves out one page, `Folder/` a whole folder (a page named like the
+folder stays unless listed too), and `*` patterns match page names and file paths. Case,
+spaces and hyphens are matched as GitLab does. Adding a page to `exclude` later stops
+updates to it; the copy already in the brain stays until you delete it.
 
-`Page` leaves out one page, `Folder/` a whole folder (a page named like the folder stays
-unless listed too), and `*` patterns match page names and file paths. Case, spaces and
-hyphens are matched as GitLab does. Adding a page to `exclude` later stops updates to it;
-the copy already in the brain stays until you delete it.
-
-## Or step by step
+### Building step by step instead
 
 ```bash
 brain init my-brain --title "My brain"       # an empty brain (a git repository)
 cd my-brain
-brain add https://gitlab.example.com/my-group/my-project.wiki.git --label "Project wiki"
+brain add https://gitlab.example.com/my-group/my-project.wiki.git --label "Project wiki" --exclude Sandbox
 brain add ~/papers                           # a folder of Markdown, PDFs, images
-brain status
-brain site --serve
-```
-
-Open `vault/` in Obsidian to write pages. Link with `[[folder/page]]`: the vault is set
-up to write links as full paths, so they work in Obsidian and on the site.
-
-To share it, give it a remote (an empty project, or a new address on a server that
-creates projects on push) and sync:
-
-```bash
 git remote add origin <git URL>
 brain sync
 ```
 
-Others clone it and run `brain sync` whenever they want to share and receive changes.
-
-## Publish the site
-
-`brain site --serve` shows the site on your own computer. To publish it permanently with
-GitLab Pages, rebuilt after every push, each brain needs two things: a CI file and a
-runner (the program that runs CI jobs for that GitLab project). Every brain can have its
-own runner, so it depends on nothing else.
-
-**1. The CI file.** `brain build --site <address>` writes `.gitlab-ci.yml`. For a brain
-made another way, run `brain site --ci <address>` in it, then `brain sync`. The address
-is the brain's GitLab Pages address (GitLab shows it under Deploy → Pages after the first
-pipeline; until then any placeholder works).
-
-**2. A runner, once per brain.** In the brain, run:
-
-```bash
-brain runner                  # or: brain runner --executor shell
-```
-
-It writes the CI file if the brain has none, prints where to get the runner token in
-GitLab, and writes `.brain/setup-runner.sh`.
-
-The site's address is chosen by GitLab: `https://<group>.<pages domain>/<project>/`. Set
-your GitLab's Pages domain once with `brain config pages pages.example.com`, and
-`brain runner` works out each brain's address and saves it in `brain.yml`
-(`base_url`), so the site's links are right. To change the name in the address, rename
-the GitLab project's path (Settings → General → Advanced → Change path), update the
-brain's remote (`git remote set-url origin <new git URL>`) and run `brain runner` again;
-for another domain, set a custom domain under Deploy → Pages. `brain runner --site
-<address>` gives the address directly. Copy that script to the machine that will
-build the site (it should stay on and run Linux) and run `bash setup-runner.sh` there. The
-script checks GitLab Runner (and Docker, or brain and Node for a shell runner), makes the
-runner trust the server's certificate (company certificate authorities included), asks
-for the token, registers the runner and checks it. The token is typed on that machine
-only.
-
-What the script does, by hand:
-
-1. In the brain's GitLab project: Settings → CI/CD → Runners. Newer GitLab: **New project runner** (token `glrt-...`). Older GitLab: copy the registration token under **Specific runners** and use `--registration-token` instead of `--token` below. If a working runner is listed under **Other available runners**, click **Enable for this project** instead, and put its tag under `tags:` in `.gitlab-ci.yml`.
-   Tick **Run untagged jobs** (or give it a tag and set `brain config runner_tag <tag>`
-   before building), create it, and copy the token GitLab shows.
-2. On a machine that stays on (a workstation or server), install
-   [GitLab Runner](https://docs.gitlab.com/runner/install/) and register the runner
-   with one of these:
-
-   ```bash
-   # shell: runs `brain site` with the build-a-brain and Node 22 installed on that machine
-   gitlab-runner register --non-interactive --url https://gitlab.example.com \
-     --token <token> --executor shell
-
-   # docker: each job starts from node:22 and installs build-a-brain itself
-   gitlab-runner register --non-interactive --url https://gitlab.example.com \
-     --token <token> --executor docker --docker-image node:22
-   ```
-
-   | | Shell | Docker |
-   |---|---|---|
-   | The machine needs | build-a-brain and Node 22, usable by the runner's user (check with `sudo -u gitlab-runner brain --help`), on Linux or macOS | Docker |
-   | Each job installs | nothing | build-a-brain (from `BUILD_A_BRAIN` in `.gitlab-ci.yml`) and Quartz's packages |
-   | Network access needed | none beyond GitLab | the build-a-brain repository and the npm registry |
-
-   One machine can serve many brains: run `gitlab-runner register` once per brain.
-   A group runner (Group → Build → Runners, for group owners) serves every brain in a
-   group instead.
-3. Push anything (`brain sync`). The pipeline builds the site; Deploy → Pages shows its
-   address. If the pipeline says **stuck**, the project has no runner yet, or the runner
-   has a tag the CI file doesn't ask for.
-
-If build-a-brain is installed from a private repository, a docker runner needs a read
-token for it: add it to the project as a masked CI variable (Settings → CI/CD →
-Variables) and use it in the `BUILD_A_BRAIN` URL. A shell runner needs no token.
-
-## Commands
+### Commands
 
 | Command | What it does |
 |---|---|
 | `brain build <recipe or name> ...` | Makes a new brain in a new repository in one step |
 | `brain config [<key> <value>]` | Your settings: `gitlab`, `group`, `pages` (Pages domain), and an optional CI `runner_tag` |
 | `brain init <folder>` | Creates an empty brain: `brain.yml`, `vault/` with a home page and a Datasets page, Obsidian settings, a first commit |
-| `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it). Never touches existing pages |
+| `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it, `--exclude` for pages not to import) and links it from its parent folder's page or the home page (`--no-link` skips that). Changes no existing page except adding that link |
 | `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |
 | `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
 | `brain remove <id>` | Forgets a source. Its pages stay in the brain |
-| `brain connect aiida --profile P --user "First Last" --share <group>...` | Connects an AiiDA profile; `brain update` then writes that person's runs to the Datasets page |
-| `brain connect aiida --repo <url> ...` | The same without a clone of the brain: connects, writes the results, commits and pushes |
-| `brain push-results --repo <url>` | Refreshes and pushes this machine's AiiDA results without a clone (e.g. from cron) |
+| `brain connect aiida --profile P --user "First Last" --share <group>...` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
+| `brain connect aiida --repo <url> ...` | The same without a clone: connects, writes the results, commits and pushes |
+| `brain push-results [--repo <url>] [--add-group G]` | Refreshes and pushes this machine's AiiDA results to every brain it is connected to (or one), without a clone (e.g. from cron); `--add-group` shares another group first |
 | `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again |
 | `brain site [--serve]` | Builds the website into `public/`: a top-bar tab per vault folder, the graph home page, the Datasets dashboard |
 | `brain site --ci <address>` | Writes the GitLab Pages CI file for publishing at that address |
-| `brain runner [--executor shell]` | Gives the brain its own GitLab runner, step by step: prints the steps and writes a setup script for the runner's machine |
+| `brain runner [--executor shell] [--site <address>]` | Gives the brain its own GitLab runner: prints a checklist and writes a setup script for the runner's machine |
 | `brain status` | Sources, connections and unshared changes |
 
 ### What `brain update` does with a source's changes
@@ -236,10 +323,48 @@ Variables) and use it in the `BUILD_A_BRAIN` URL. A shell runner needs no token.
   (PDF, Office files, CSV, pictures), not code. A wiki keeps all its uploads. PDFs are
   attachments: their text is not searched yet.
 
-## AiiDA results on the Datasets page
+### Publishing by hand
 
-Each person connects their own AiiDA profile, where it runs, and says which AiiDA groups
-to share:
+What `brain runner` and its script do, for other setups:
+
+1. **The CI file.** `brain build --site <address>` or `brain site --ci <address>` writes
+   `.gitlab-ci.yml`; `brain runner` writes it when missing. The job runs `brain site` and
+   publishes `public/` with GitLab Pages. It uses the `brain` installed on the runner's
+   machine if there is one (shell runner), and otherwise installs build-a-brain from
+   `BUILD_A_BRAIN` (docker runner; with a `GITHUB_TOKEN` variable for a private
+   repository).
+2. **The runner.** Install [GitLab Runner](https://docs.gitlab.com/runner/install/) and
+   register it for the project:
+
+   ```bash
+   # newer GitLab (glrt- token from New project runner)
+   sudo gitlab-runner register --non-interactive --url https://gitlab.example.com \
+     --token <token> --executor docker --docker-image node:22
+   # older GitLab (registration token from Specific runners)
+   sudo gitlab-runner register --non-interactive --url https://gitlab.example.com \
+     --registration-token <token> --run-untagged=true --executor docker --docker-image node:22
+   ```
+
+   Add `--tls-ca-file <file>` if your GitLab uses a company certificate authority.
+
+   | | Shell (`--executor shell`) | Docker |
+   |---|---|---|
+   | The machine needs | build-a-brain and Node 22, usable by the runner's user (check with `sudo -u gitlab-runner brain --help`) | Docker |
+   | Each job installs | nothing | build-a-brain and Quartz's packages |
+   | Network access needed | none beyond GitLab | the build-a-brain repository and the npm registry |
+
+   One machine can serve many brains (register once per brain). A group runner serves
+   every brain in a group. A runner already working for another project can be enabled
+   for this one (Runners → Other available runners → Enable for this project); put its
+   tag under `tags:` in `.gitlab-ci.yml`, or `brain config runner_tag <tag>` before
+   `brain runner`.
+3. **The address.** GitLab Pages publishes at `https://<group>.<pages domain>/<project>/`.
+   The brain's `base_url` in `brain.yml` should match it (without `https://`), so links
+   and previews are right: `brain runner` sets it with the `pages` setting or `--site`.
+
+### AiiDA results
+
+In a cloned brain, each person connects their own profile, where it runs:
 
 ```bash
 brain connect aiida --profile my-profile --user "Ada Lovelace" --share my-group
@@ -247,34 +372,14 @@ brain update        # writes vault/datasets/aiida/ada-lovelace.json and .md
 brain sync
 ```
 
-**Without a clone of the brain.** Where AiiDA runs, install build-a-brain with AiiDA and
-point at the brain's git URL:
-
-```bash
-pip install "build-a-brain[aiida] @ git+https://github.com/sabrine-28/build-a-brain.git"
-brain connect aiida --repo https://gitlab.example.com/my-group/my-brain.git \
-  --profile my-profile --user "Ada Lovelace" --share my-group
-```
-
-That saves the connection, writes your results, commits and pushes, in one go. It uses a
-small hidden copy of the brain in `~/.cache/build-a-brain/brains/` with only `brain.yml`
-and `vault/datasets/` (no history, no other pages), and the git sign-in this machine
-already has. To keep the Datasets page up to date, run this whenever you like, or from
-cron:
-
-```bash
-brain push-results --repo https://gitlab.example.com/my-group/my-brain.git
-```
-
-```
-*/5 * * * *  brain push-results --repo https://gitlab.example.com/my-group/my-brain.git >> ~/brain-results.log 2>&1
-```
-
-It refreshes this machine's connections (`--id` picks others), and pushes only when
-something changed. Each person writes only their own results files, so several people
-can push at the same time; if someone pushed in between, it fetches and tries again. The
-Datasets list (`index.json`) is written by `brain site` when the site is built, so it is
-never committed.
+`--repo` (step 7) does the same without a clone, using a small hidden copy in
+`~/.cache/build-a-brain/brains/` with only `brain.yml` and `vault/datasets/` (no
+history, no other pages). The connection is remembered in your personal settings, so
+`brain push-results` needs no arguments; it refreshes this machine's connections (`--id`
+picks others), pushes only when something changed, and tries again if someone pushed in
+between. A tool can call `brain push-results --add-group <group>` after submitting runs
+(dftflow's `dftflow run` does). The Datasets list (`index.json`) is written by `brain site`, never
+committed, so people pushing results never conflict.
 
 The built-in export lists every process in the shared groups: label, process type,
 state, dates, computer, the formula of a structure input, and scalar outputs (numbers and
@@ -284,14 +389,15 @@ point the connection at your own function, `--exporter my_package.export:collect
 called as `collect(settings, share)`; it returns the same structure and may describe its
 columns in a `columns` list (key, name, unit, group, num, dp, def).
 
-## A brain's files
+### A brain's files
 
 ```
-brain.yml     settings: title, site address, sources, connections (people edit it)
-brain.lock    what was last imported from each source (written only by brain)
-vault/        the pages: an Obsidian vault and the site's content
-.brain/       local cache: source clones (not committed)
-public/       the built site (not committed)
+brain.yml        settings: title, site address (base_url), sources, connections
+brain.lock       what was last imported from each source (written only by brain)
+vault/           the pages: an Obsidian vault and the site's content
+.gitlab-ci.yml   publishes the site with GitLab Pages (brain runner / --site)
+.brain/          local cache: source clones, the runner setup script (not committed)
+public/          the built site (not committed)
 ```
 
 ## Licence
