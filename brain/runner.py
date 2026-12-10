@@ -201,8 +201,29 @@ step "4. Runner token"
 echo "In your browser, open:  $PROJECT/-/settings/ci_cd"
 echo "Runners -> New project runner -> $( [ -n "$TAG" ] && echo "tag: $TAG" || echo 'tick "Run untagged jobs"' ) -> Create runner."
 echo "Copy the token GitLab shows (it starts with glrt-)."
-read -rsp "Paste the token here (not shown): " TOKEN; echo
+if [ -n "${{RUNNER_TOKEN:-}}" ]; then
+  TOKEN="$RUNNER_TOKEN"; echo "Using the token in RUNNER_TOKEN."
+else
+  read -rsp "Paste the token here (not shown): " TOKEN; echo
+fi
+# Pasting can bring invisible characters along (a carriage return, a terminal's
+# bracketed-paste codes, spaces): keep only the characters a token has.
+TOKEN=$(printf '%s' "$TOKEN" | sed 's/\x1b\[20[01]~//g' | tr -cd 'A-Za-z0-9._-')
 [ -n "$TOKEN" ] || stop "no token given"
+echo "Token: ${{TOKEN:0:5}}... (${{#TOKEN}} characters)"
+case "$TOKEN" in
+  glrt-*) ;;
+  *) stop "that is not a runner token: it should start with glrt-. Copy it from the page GitLab shows after Create runner" ;;
+esac
+CURL_CA=()
+$SUDO test -s "$CA_FILE" && $SUDO cat "$CA_FILE" > "$WORK/ca.pem" && CURL_CA=(--cacert "$WORK/ca.pem")
+CODE=$(curl -sS -o "$WORK/verify.txt" -w '%{{http_code}}' --max-time 20 "${{CURL_CA[@]}}" \
+  -X POST "$GITLAB/api/v4/runners/verify" --data-urlencode "token=$TOKEN" || true)
+case "$CODE" in
+  200) echo "GitLab accepts this token." ;;
+  403) stop "GitLab does not know this token (403): the runner was deleted, or the token is from another runner or was copied incompletely. Create a new project runner at $PROJECT/-/settings/ci_cd and use its token (the copy button next to it)" ;;
+  *) stop "could not check the token with $GITLAB (HTTP ${{CODE:-none}}): $(head -c 300 "$WORK/verify.txt" 2> /dev/null)" ;;
+esac
 
 step "5. Registering the runner"
 EXTRA=()
