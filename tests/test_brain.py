@@ -324,3 +324,21 @@ def test_add_and_update_leave_out_excluded_pages(brain_dir, wiki):
     assert r.refreshed == ["team-wiki/Guides/Getting-started.md"]
     assert r.added == [] and r.gone_upstream == []
     assert "Changed in the wiki" not in (v / "Guides" / "Installing.md").read_text()
+
+
+def test_linked_svg_charts_are_put_into_the_page(brain_dir, tmp_path):
+    docs = tmp_path / "docs"
+    (docs / "images").mkdir(parents=True)
+    (docs / "README.md").write_text("Intro.\n\n![How it works](images/chart.svg)\n\n![Plain](images/plain.svg)\n\n## Steps\n")
+    (docs / "guide.md").write_text("Guide.\n")
+    (docs / "images" / "chart.svg").write_text(
+        '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg">\n<style>svg{}</style>\n\n'
+        '<a href="../guide.md#install"><text>Install</text></a>\n<a href="../README.md#steps"><text>Steps</text></a>\n</svg>\n')
+    (docs / "images" / "plain.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><text>x</text></svg>')
+    sources.add(project.load(brain_dir), str(docs), folder="tool", label="Tool")
+    page = (brain_dir / "vault" / "tool" / "index.md").read_text()
+    assert "<svg data-brain-inline" in page and "<?xml" not in page
+    assert 'href="tool/guide.md#install"' in page and 'href="tool/index.md#steps"' in page
+    svg = page[page.index("<svg"):page.index("</svg>")]
+    assert "\n\n" not in svg                                # one HTML block
+    assert "](tool/images/plain.svg)" in page              # no links: stays an image

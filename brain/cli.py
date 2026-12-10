@@ -5,7 +5,7 @@
   brain add <url|folder>         import a wiki or repository into a new vault folder
   brain update [<id>...]         bring in changes from sources and connected databases
   brain connect aiida ...        connect an AiiDA profile (results on the Datasets page)
-  brain push-results --repo URL  refresh and push your AiiDA results, without a clone
+  brain push-results             refresh and push your AiiDA results, without a clone
   brain sync                     share your changes and get everyone else's
   brain site [--serve]           build the website
   brain config [<key> <value>]   your settings: GitLab address and group for new brains
@@ -82,9 +82,13 @@ def cmd_connect(args) -> int:
 
 
 def cmd_push_results(args) -> int:
-    for line in remote.push_results(args.repo, ids=args.id):
+    if args.repo:
+        lines = remote.push_results(args.repo, ids=args.id, add_share=args.add_group)
+    else:
+        lines = remote.push_remembered(add_share=args.add_group)
+    for line in lines:
         print(line)
-    return 0
+    return 1 if any(": ERROR " in line for line in lines) else 0
 
 
 def cmd_sync(args) -> int:
@@ -232,8 +236,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("push-results", help="refresh your AiiDA results in a brain and push them, "
                        "without a clone (after `brain connect aiida --repo`; e.g. from cron)")
-    p.add_argument("--repo", metavar="URL", required=True, help="the brain's git URL")
+    p.add_argument("--repo", metavar="URL", help="the brain's git URL (default: every brain this "
+                   "machine connected to with `brain connect aiida --repo`)")
     p.add_argument("--id", action="append", help="connection id(s) (default: this machine's)")
+    p.add_argument("--add-group", action="append", metavar="GROUP",
+                   help="also share this AiiDA group (e.g. one just submitted)")
     p.set_defaults(func=cmd_push_results)
 
     p = sub.add_parser("sync", help="share your changes and get everyone else's (git pull + push)")
