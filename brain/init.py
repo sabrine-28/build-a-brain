@@ -15,6 +15,8 @@ public/
 vault/.obsidian/workspace*.json
 vault/.obsidian/cache
 vault/.trash/
+# The Datasets list, written by `brain site`
+vault/datasets/aiida/index.json
 """
 
 HOME = """\

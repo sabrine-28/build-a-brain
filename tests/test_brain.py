@@ -216,7 +216,7 @@ def test_connect_and_refresh_aiida(brain_dir, tmp_path):
     out = connections.refresh(project.load(brain_dir), conn, collect=fake_collect)
     assert "1 processes" in out
     folder = brain_dir / "vault" / "datasets" / "aiida"
-    assert json.loads((folder / "index.json").read_text()) == {"files": ["ada-lovelace.json"]}
+    assert not (folder / "index.json").exists()   # brain site writes the list
     assert "| 1 | relax |  |  | finished |  |" in (folder / "ada-lovelace.md").read_text()
 
 

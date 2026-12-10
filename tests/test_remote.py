@@ -1,0 +1,113 @@
+"""Sharing AiiDA results without a clone: brain connect aiida --repo, brain push-results."""
+
+import json
+import socket
+
+import pytest
+
+from brain import project, remote, site
+from brain.init import init
+from brain.project import BrainError
+from conftest import git
+
+
+@pytest.fixture(autouse=True)
+def env(monkeypatch):
+    for k, v in (("GIT_AUTHOR_NAME", "Ada"), ("GIT_AUTHOR_EMAIL", "ada@example.com"),
+                 ("GIT_COMMITTER_NAME", "Ada"), ("GIT_COMMITTER_EMAIL", "ada@example.com")):
+        monkeypatch.setenv(k, v)
+
+
+@pytest.fixture
+def shared(tmp_path):
+    """A brain on a 'server' (a bare repository), with a big folder people do not need."""
+    bare = tmp_path / "server" / "brain.git"
+    bare.parent.mkdir()
+    git(bare.parent, "init", "-q", "--bare", "-b", "main", bare.name)
+    init(tmp_path / "local", remote=str(bare))
+    wiki = tmp_path / "local" / "vault" / "wiki"
+    wiki.mkdir()
+    (wiki / "Page.md").write_text("A wiki page.\n")
+    git(tmp_path / "local", "add", "-A")
+    git(tmp_path / "local", "commit", "-q", "-m", "wiki")
+    git(tmp_path / "local", "push", "-q", "origin", "main")
+    return str(bare)
+
+
+def collector(pk):
+    return lambda settings, share: {"user": settings["user"], "generated": "2026-12-01T00:00:00+00:00",
+                                    "source": {"profile": settings["profile"]},
+                                    "processes": [{"pk": pk, "label": "run", "status": "finished"}]}
+
+
+def on_server(url, tmp_path, name):
+    out = tmp_path / name
+    git(tmp_path, "clone", "-q", url, name)
+    return out
+
+
+def test_connect_with_repo_pushes_connection_and_results(tmp_path, shared, monkeypatch):
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    lines = remote.connect(shared, profile="p", user="Ada Lovelace", share=["runs"], machine="ws1",
+                           collect=collector(1))
+    assert any("shared with" in line for line in lines)
+    copy = remote.cache_dir(shared)
+    assert (copy / "brain.yml").is_file() and not (copy / "vault" / "wiki").exists()   # sparse
+    server = on_server(shared, tmp_path, "check")
+    b = project.load(server)
+    assert b.connection("aiida-ada-lovelace")["machine"] == "ws1"
+    data = json.loads((server / "vault" / "datasets" / "aiida" / "ada-lovelace.json").read_text())
+    assert data["processes"][0]["pk"] == 1
+    assert not (server / "vault" / "datasets" / "aiida" / "index.json").exists()   # brain site writes it
+
+
+def test_push_results_refreshes_this_machine(tmp_path, shared, monkeypatch):
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    host = socket.gethostname()
+    remote.connect(shared, profile="p", user="Ada", share=["runs"], collect=collector(1))
+    assert remote.push_results(shared, collect=collector(1))[-1] == "nothing new to share"
+    assert remote.push_results(shared, collect=collector(2))[-1].startswith("shared with")
+    server = on_server(shared, tmp_path, "check")
+    assert json.loads((server / "vault/datasets/aiida/ada.json").read_text())["processes"][0]["pk"] == 2
+    assert project.load(server).connection("aiida-ada")["machine"] == host
+
+
+def test_two_people_share_results_without_conflicts(tmp_path, shared, monkeypatch):
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    remote.connect(shared, profile="p", user="Ada", share=["runs"], machine="ws1", collect=collector(1))
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-grace"))
+    remote.connect(shared, profile="q", user="Grace", share=["runs"], machine="ws2", collect=collector(5))
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    remote.push_results(shared, ids=["aiida-ada"], collect=collector(3))   # Ada's copy is behind
+    server = on_server(shared, tmp_path, "check")
+    folder = server / "vault" / "datasets" / "aiida"
+    assert sorted(p.name for p in folder.glob("*.json")) == ["ada.json", "grace.json"]
+    assert {c["id"] for c in project.load(server).connections()} == {"aiida-ada", "aiida-grace"}
+
+
+def test_push_results_needs_a_connection_for_this_machine(tmp_path, shared, monkeypatch):
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache"))
+    with pytest.raises(BrainError, match="no AiiDA connection for this machine"):
+        remote.push_results(shared, collect=collector(1))
+
+
+def test_repo_that_is_not_a_brain(tmp_path, monkeypatch):
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache"))
+    with pytest.raises(BrainError, match="could not reach"):
+        remote.connect(str(tmp_path / "nowhere.git"), profile="p", user="Ada", share=["g"])
+
+
+def test_site_writes_the_datasets_list_and_keeps_it_out_of_git(tmp_path):
+    init(tmp_path / "b")
+    b = project.load(tmp_path / "b")
+    folder = b.vault / "datasets" / "aiida"
+    folder.mkdir(parents=True)
+    (folder / "ada.json").write_text("{}")
+    (folder / "index.json").write_text('{"files": []}')
+    git(b.root, "add", "-A")
+    git(b.root, "commit", "-q", "-m", "an older brain committed the list")
+    site._datasets_manifest(b)
+    assert json.loads((folder / "index.json").read_text()) == {"files": ["ada.json"]}
+    assert "vault/datasets/aiida/index.json" in (b.root / ".gitignore").read_text().splitlines()
+    tracked = project.git(b.root, "ls-files", "vault/datasets/aiida").stdout.split()
+    assert tracked == ["vault/datasets/aiida/ada.json"]
