@@ -95,12 +95,21 @@ GITLAB="{gitlab}"
 HOST="{host}"
 PROJECT="{project}"
 EXECUTOR="${{EXECUTOR:-{executor}}}"
-NAME="{name}-$(hostname -s)"
+NAME="{name}-$(hostname -s 2> /dev/null || hostname)"
 TAG="{tag}"
 CA_FILE="/etc/gitlab-runner/certs/$HOST.crt"
+RUNNER_CONFIG="/etc/gitlab-runner/config.toml"
+SUDO=$([ "$(id -u)" = 0 ] || echo sudo)
 
 step() {{ printf '\n== %s\n' "$*"; }}
 stop() {{ printf '\nSTOPPED: %s\n' "$*" >&2; exit 1; }}
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+if [ -n "$SUDO" ]; then
+  echo "This script uses sudo for GitLab Runner's files in /etc/gitlab-runner and to register the runner."
+  sudo -v || stop "sudo is needed"
+fi
 
 step "1. GitLab Runner"
 if ! command -v gitlab-runner > /dev/null; then
@@ -117,7 +126,7 @@ if [ "$EXECUTOR" = docker ]; then
   docker --version
   if id gitlab-runner > /dev/null 2>&1 && ! id -nG gitlab-runner | grep -qw docker; then
     echo "Letting the gitlab-runner user use Docker"
-    sudo usermod -aG docker gitlab-runner
+    $SUDO usermod -aG docker gitlab-runner
   fi
 else
   step "2. brain and Node 22 for the gitlab-runner user"
@@ -126,27 +135,67 @@ else
 fi
 
 step "3. The server's certificate"
-TLS_ARGS=()
-if curl -sS -o /dev/null --max-time 20 "$GITLAB"; then
-  echo "This machine trusts $HOST's certificate."
+# Candidates are put together and tested in $WORK (readable by you); the one that works
+# is installed into /etc/gitlab-runner with sudo.
+trusts() {{ curl -sS -o /dev/null --max-time 20 --cacert "$1" "$GITLAB" 2> /dev/null; }}
+
+issuer_chain() {{
+  # The server's certificate, then its issuers, fetched from the address each certificate
+  # names ("CA Issuers"), up to the self-signed root. Writes the issuers to $1.
+  local out="$1" cur="$WORK/leaf.pem" i subj iss url
+  openssl s_client -showcerts -connect "$HOST:443" -servername "$HOST" < /dev/null 2> /dev/null \
+    | sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' > "$WORK/sent.pem"
+  [ -s "$WORK/sent.pem" ] || return 1
+  awk '/BEGIN CERTIFICATE/{{n++}} n==1' "$WORK/sent.pem" > "$cur"
+  awk '/BEGIN CERTIFICATE/{{n++}} n>1' "$WORK/sent.pem" > "$out"   # intermediates it sends
+  for i in 1 2 3 4 5; do
+    subj=$(openssl x509 -in "$cur" -noout -subject | sed 's/^subject= *//')
+    iss=$(openssl x509 -in "$cur" -noout -issuer | sed 's/^issuer= *//')
+    [ "$subj" = "$iss" ] && return 0
+    url=$(openssl x509 -in "$cur" -noout -text | grep -o 'CA Issuers - URI:[^ ]*' | head -1 | sed 's/CA Issuers - URI://')
+    [ -n "$url" ] || return 1
+    echo "  fetching the issuer of $subj"
+    echo "    from $url"
+    curl -sS -f --max-time 20 -o "$WORK/next.crt" "$url" || return 1
+    if grep -q "BEGIN CERTIFICATE" "$WORK/next.crt"; then cp "$WORK/next.crt" "$WORK/ca$i.pem"
+    else openssl x509 -inform DER -in "$WORK/next.crt" -out "$WORK/ca$i.pem" || return 1; fi
+    cat "$WORK/ca$i.pem" >> "$out"
+    cur="$WORK/ca$i.pem"
+  done
+  return 1
+}}
+
+CHOSEN=""
+if curl -sS -o /dev/null --max-time 20 "$GITLAB" 2> /dev/null; then
+  echo "This machine already trusts $HOST's certificate."
 else
   echo "This machine does not trust $HOST's certificate (common with company certificate authorities)."
-  echo "Saving the certificates the server sends to $CA_FILE"
-  sudo mkdir -p "$(dirname "$CA_FILE")"
-  openssl s_client -showcerts -connect "$HOST:443" -servername "$HOST" < /dev/null 2> /dev/null \
-    | sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' | sudo tee "$CA_FILE" > /dev/null
-  if ! curl -sS -o /dev/null --max-time 20 --cacert "$CA_FILE" "$GITLAB"; then
+  # 1. The file a previous run (or another runner on this machine) uses.
+  for f in "$CA_FILE" $($SUDO grep -ho 'tls-ca-file *= *"[^"]*"' "$RUNNER_CONFIG" 2> /dev/null | sed 's/.*"\(.*\)"/\1/' | sort -u); do
+    if $SUDO test -s "$f" && $SUDO cat "$f" > "$WORK/existing.pem" && trusts "$WORK/existing.pem"; then
+      echo "Using the certificate file already on this machine: $f"; CHOSEN="$WORK/existing.pem"; break
+    fi
+  done
+  # 2. The server's issuers, up to the root.
+  if [ -z "$CHOSEN" ]; then
+    echo "Fetching the certificate authorities that issued $HOST's certificate:"
+    if issuer_chain "$WORK/chain.pem" && trusts "$WORK/chain.pem"; then CHOSEN="$WORK/chain.pem"; fi
+  fi
+  # 3. The system's bundle.
+  if [ -z "$CHOSEN" ]; then
     for bundle in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt; do
-      if [ -f "$bundle" ] && curl -sS -o /dev/null --max-time 20 --cacert "$bundle" "$GITLAB"; then
-        echo "Using the system's certificate bundle $bundle"; sudo cp "$bundle" "$CA_FILE"; break
+      if [ -r "$bundle" ] && trusts "$bundle"; then
+        echo "Using the system's certificate bundle $bundle"; CHOSEN="$bundle"; break
       fi
     done
   fi
-  curl -sS -o /dev/null --max-time 20 --cacert "$CA_FILE" "$GITLAB" \
-    || stop "still no trusted certificate for $HOST. Ask IT for the company root certificate (PEM), save it as $CA_FILE, and run this script again"
+  [ -n "$CHOSEN" ] || stop "no trusted certificate for $HOST. Ask IT for the company root certificate (PEM file), install it with: sudo install -D -m 644 root.pem $CA_FILE ; then run this script again"
+  $SUDO mkdir -p "$(dirname "$CA_FILE")"
+  $SUDO install -m 644 "$CHOSEN" "$CA_FILE"
   echo "OK: the runner will use $CA_FILE"
 fi
-[ -f "$CA_FILE" ] && TLS_ARGS=(--tls-ca-file "$CA_FILE")
+TLS_ARGS=()
+$SUDO test -s "$CA_FILE" && TLS_ARGS=(--tls-ca-file "$CA_FILE")
 
 step "4. Runner token"
 echo "In your browser, open:  $PROJECT/-/settings/ci_cd"
@@ -158,13 +207,13 @@ read -rsp "Paste the token here (not shown): " TOKEN; echo
 step "5. Registering the runner"
 EXTRA=()
 [ "$EXECUTOR" = docker ] && EXTRA=(--docker-image node:22)
-sudo gitlab-runner register --non-interactive --url "$GITLAB" --token "$TOKEN" \
+$SUDO gitlab-runner register --non-interactive --url "$GITLAB" --token "$TOKEN" \
   --name "$NAME" --executor "$EXECUTOR" "${{EXTRA[@]}}" "${{TLS_ARGS[@]}}"
 unset TOKEN
 
 step "6. Checking"
-sudo gitlab-runner verify --name "$NAME"
-sudo gitlab-runner status || sudo gitlab-runner start
+$SUDO gitlab-runner verify --name "$NAME"
+$SUDO gitlab-runner status || $SUDO gitlab-runner start
 
 step "Done"
 echo "Runner $NAME is registered for $PROJECT."
