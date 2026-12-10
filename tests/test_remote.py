@@ -12,7 +12,8 @@ from conftest import git
 
 
 @pytest.fixture(autouse=True)
-def env(monkeypatch):
+def env(monkeypatch, tmp_path):
+    monkeypatch.setenv("BUILD_A_BRAIN_CONFIG", str(tmp_path / "settings" / "config.yml"))
     for k, v in (("GIT_AUTHOR_NAME", "Ada"), ("GIT_AUTHOR_EMAIL", "ada@example.com"),
                  ("GIT_COMMITTER_NAME", "Ada"), ("GIT_COMMITTER_EMAIL", "ada@example.com")):
         monkeypatch.setenv(k, v)
@@ -111,3 +112,26 @@ def test_site_writes_the_datasets_list_and_keeps_it_out_of_git(tmp_path):
     assert "vault/datasets/aiida/index.json" in (b.root / ".gitignore").read_text().splitlines()
     tracked = project.git(b.root, "ls-files", "vault/datasets/aiida").stdout.split()
     assert tracked == ["vault/datasets/aiida/ada.json"]
+
+
+def test_connect_remembers_and_push_results_needs_no_repo(tmp_path, shared, monkeypatch):
+    from brain import settings
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    remote.connect(shared, profile="p", user="Ada", share=["runs"], machine="container-1234",
+                   collect=collector(1))
+    assert settings.results() == [{"repo": shared, "id": "aiida-ada"}]
+    # Like `dftflow run` after submitting: share the new group and push, with no --repo or --id
+    # (the container's host name no longer matches, the remembered id does).
+    lines = remote.push_remembered(collect=collector(2), add_share=["new_batch"])
+    assert any("now sharing group new_batch" in line for line in lines)
+    assert any("shared with" in line for line in lines)
+    server = on_server(shared, tmp_path, "check")
+    assert project.load(server).connection("aiida-ada")["share"] == ["group:runs", "group:new_batch"]
+    # A group already covered by a pattern is not added again.
+    b_lines = remote.push_remembered(collect=collector(2), add_share=["runs"])
+    assert not any("now sharing" in line for line in b_lines)
+
+
+def test_push_remembered_without_connections(tmp_path, monkeypatch):
+    with pytest.raises(BrainError, match="no brain yet"):
+        remote.push_remembered(collect=collector(1))

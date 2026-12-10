@@ -50,6 +50,33 @@ def load() -> dict:
     return data
 
 
+def _save(data: dict) -> None:
+    p = path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    header = "# build-a-brain personal settings (`brain config`). Not shared.\n"
+    p.write_text(header + yaml.safe_dump(data, sort_keys=False), encoding="utf-8", newline="\n")
+
+
+def results() -> list[dict]:
+    """Brains this machine shares AiiDA results with: [{repo, id}], from connect --repo."""
+    return [r for r in load().get("results") or [] if isinstance(r, dict) and r.get("repo")]
+
+
+def remember_results(repo: str, cid: str) -> None:
+    data = load()
+    entries = [r for r in data.get("results") or [] if not (r.get("repo") == repo and r.get("id") == cid)]
+    data["results"] = entries + [{"repo": repo, "id": cid}]
+    _save(data)
+
+
+def forget_results(repo: str) -> int:
+    data = load()
+    before = data.get("results") or []
+    data["results"] = [r for r in before if r.get("repo") != repo]
+    _save(data)
+    return len(before) - len(data["results"])
+
+
 def set_value(key: str, value: str) -> str:
     if key not in KEYS:
         raise BrainError(f"unknown setting `{key}`; known: {', '.join(KEYS)}")
@@ -58,11 +85,8 @@ def set_value(key: str, value: str) -> str:
         data.pop(key, None)
     else:
         data[key] = value.rstrip("/") if key == "gitlab" else value
-    p = path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    header = "# build-a-brain personal settings (`brain config`). Not shared.\n"
-    p.write_text(header + yaml.safe_dump(data, sort_keys=False), encoding="utf-8", newline="\n")
-    return f"{key} = {data.get(key, '(unset)')}  ({p})"
+    _save(data)
+    return f"{key} = {data.get(key, '(unset)')}  ({path()})"
 
 
 def show() -> list[str]:
@@ -70,4 +94,6 @@ def show() -> list[str]:
     out = [f"Settings file: {path()}"]
     for key, help_text in KEYS.items():
         out.append(f"  {key:<11} {data.get(key, '(unset)'):<40} {help_text}")
+    for r in results():
+        out.append(f"  results     {r['repo']}  (connection {r.get('id')})")
     return out
