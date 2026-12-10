@@ -51,14 +51,41 @@ def _needs_token(spec: str) -> bool:
     return proc.returncode != 0  # anonymous access refused: private
 
 
-def setup(brain: Brain, executor: str = "docker", script: Path | None = None) -> list[str]:
+def pages_address(project: str, domain: str | None) -> str | None:
+    """Where GitLab Pages publishes a project: https://<group>.<domain>/<subgroups/project>/."""
+    if not domain:
+        return None
+    path = project.split("://", 1)[-1].split("/", 1)[-1]
+    group, _, rest = path.partition("/")
+    return f"https://{group.lower()}.{domain.strip('/').removeprefix('https://')}/{rest}/" if rest else None
+
+
+def setup(brain: Brain, executor: str = "docker", script: Path | None = None,
+          site: str | None = None) -> list[str]:
     if executor not in EXECUTORS:
         raise BrainError(f"--executor must be one of {', '.join(EXECUTORS)}")
     project = project_url(brain)
     gitlab = "/".join(project.split("/")[:3])
     host = gitlab.split("//", 1)[1]
-    tag = settings.load().get("runner_tag")
+    mine = settings.load()
+    tag = mine.get("runner_tag")
     out = [f"Runner for {project}"]
+
+    guessed = pages_address(project, mine.get("pages"))
+    address = site or guessed
+    if address:
+        base = re.sub(r"^https?://", "", address).rstrip("/")
+        if brain.config.get("base_url") != base:
+            brain.config["base_url"] = base
+            brain.save_config()
+    elif brain.config.get("base_url"):
+        address = "https://" + str(brain.config["base_url"]) + "/"
+    if address:
+        out.append(f"  Site address: {address}" + ("" if site else
+                   "  (GitLab Pages: https://<group>.<pages domain>/<project>/)"))
+    else:
+        out.append("  Site address: GitLab shows it under Deploy -> Pages after the first build "
+                   "(`brain config pages <domain>` lets brain work it out)")
 
     ci = brain.root / ".gitlab-ci.yml"
     if ci.exists():
@@ -118,6 +145,12 @@ def setup(brain: Brain, executor: str = "docker", script: Path | None = None) ->
         + ", or in GitLab Build -> Pipelines -> Run pipeline.",
         "   Watch it under Build -> Pipelines; when it passes, Deploy -> Pages shows the site's address.",
         "   \"stuck\": no runner picked the job up (check step 4). A failed job: open it and read the log.",
+        "",
+        "   The site's address follows the GitLab project: https://<group>.<pages domain>/<project>/.",
+        "   To change the name in it, rename the project's path (Settings -> General -> Advanced ->",
+        "   Change path), then `git remote set-url origin <new git URL>` and `brain runner` again.",
+        "   A different domain is a custom domain under Deploy -> Pages (needs a DNS entry).",
+        "   `brain runner --site <address>` tells the brain its address directly.",
         "",
         "   Already have a working runner on another project (listed under \"Other available runners\")?",
         "   \"Enable for this project\" is a shortcut to all of the above; if it has a tag, put that tag",

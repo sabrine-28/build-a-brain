@@ -141,7 +141,16 @@ brain runner                  # or: brain runner --executor shell
 ```
 
 It writes the CI file if the brain has none, prints where to get the runner token in
-GitLab, and writes `.brain/setup-runner.sh`. Copy that script to the machine that will
+GitLab, and writes `.brain/setup-runner.sh`.
+
+The site's address is chosen by GitLab: `https://<group>.<pages domain>/<project>/`. Set
+your GitLab's Pages domain once with `brain config pages pages.example.com`, and
+`brain runner` works out each brain's address and saves it in `brain.yml`
+(`base_url`), so the site's links are right. To change the name in the address, rename
+the GitLab project's path (Settings → General → Advanced → Change path), update the
+brain's remote (`git remote set-url origin <new git URL>`) and run `brain runner` again;
+for another domain, set a custom domain under Deploy → Pages. `brain runner --site
+<address>` gives the address directly. Copy that script to the machine that will
 build the site (it should stay on and run Linux) and run `bash setup-runner.sh` there. The
 script checks GitLab Runner (and Docker, or brain and Node for a shell runner), makes the
 runner trust the server's certificate (company certificate authorities included), asks
@@ -189,7 +198,7 @@ Variables) and use it in the `BUILD_A_BRAIN` URL. A shell runner needs no token.
 | Command | What it does |
 |---|---|
 | `brain build <recipe or name> ...` | Makes a new brain in a new repository in one step |
-| `brain config [<key> <value>]` | Your settings: `gitlab`, `group`, and an optional CI `runner_tag` |
+| `brain config [<key> <value>]` | Your settings: `gitlab`, `group`, `pages` (Pages domain), and an optional CI `runner_tag` |
 | `brain init <folder>` | Creates an empty brain: `brain.yml`, `vault/` with a home page and a Datasets page, Obsidian settings, a first commit |
 | `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it). Never touches existing pages |
 | `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |

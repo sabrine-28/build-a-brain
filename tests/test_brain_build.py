@@ -234,3 +234,18 @@ def test_runner_needs_a_remote(tmp_path):
     init(tmp_path / "b")
     with pytest.raises(BrainError, match="no GitLab project yet"):
         runner.setup(project.load(tmp_path / "b"))
+
+
+def test_runner_works_out_or_takes_the_site_address(tmp_path, capsys):
+    from brain.init import init
+    init(tmp_path / "b", remote="https://gitlab.example.com/Team/my-brain.git")
+    root = ["--root", str(tmp_path / "b")]
+    main(root + ["runner"])
+    assert "Deploy -> Pages after the first build" in capsys.readouterr().out
+    settings.set_value("pages", "pages.example.com")
+    main(root + ["runner"])
+    assert "Site address: https://team.pages.example.com/my-brain/" in capsys.readouterr().out
+    assert project.load(tmp_path / "b").config["base_url"] == "team.pages.example.com/my-brain"
+    main(root + ["runner", "--site", "https://brain.example.org/"])
+    assert "Site address: https://brain.example.org/" in capsys.readouterr().out
+    assert project.load(tmp_path / "b").config["base_url"] == "brain.example.org"
