@@ -35,6 +35,22 @@ def project_url(brain: Brain) -> str:
     return url.removesuffix("/").removesuffix(".git")
 
 
+def _needs_token(spec: str) -> bool:
+    """Whether CI needs a token to pip install `spec` (a private GitHub repository)."""
+    if not spec.startswith("git+https://github.com/"):
+        return False
+    import os
+    import subprocess
+    url = spec.removeprefix("git+").split("@")[0]
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GIT_ASKPASS": "echo"}
+    try:
+        proc = subprocess.run(["git", "-c", "credential.helper=", "ls-remote", "--heads", url],
+                              capture_output=True, stdin=subprocess.DEVNULL, env=env, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return proc.returncode != 0  # anonymous access refused: private
+
+
 def setup(brain: Brain, executor: str = "docker", script: Path | None = None) -> list[str]:
     if executor not in EXECUTORS:
         raise BrainError(f"--executor must be one of {', '.join(EXECUTORS)}")
@@ -58,32 +74,54 @@ def setup(brain: Brain, executor: str = "docker", script: Path | None = None) ->
                                     name=name, tag=tag or ""),
                       encoding="utf-8", newline="\n")
     tick = f'give it the tag "{tag}"' if tag else 'tick "Run untagged jobs"'
+    pushed = not git(brain.root, "status", "--porcelain", "--", ".gitlab-ci.yml").stdout.strip()
+    tool = build._tool_spec()
+    private = executor == "docker" and _needs_token(tool)
+    n = iter(range(1, 10))
     out += [
         "",
-        "1. Choose the machine that will build the site: it should stay on, run Linux, and have",
+        f"{next(n)}. Choose the machine that will build the site: it should stay on, run Linux, and have",
         "   Docker" + (" (or use --executor shell)." if executor == "docker"
                       else " not needed: a shell runner uses the brain and Node 22 installed there."),
         "",
-        "2. Copy the setup script to that machine and run it there:",
-        f"     {script}",
-        f"     scp \"{script}\" <you>@<machine>:   then on the machine:   bash setup-runner.sh",
+        f"{next(n)}. Copy the setup script to that machine (keep the colon at the end of the address):",
+        f"     scp \"{script}\" <user>@<machine>:",
+        "   then, on that machine:",
+        "     bash setup-runner.sh",
         "   It checks GitLab Runner" + (" and Docker" if executor == "docker" else ", brain and Node")
         + ", sorts out the server's certificate, asks for the token, registers the runner and checks it.",
         "",
-        "3. When it asks for the token, open this page in your browser and expand Runners:",
+        f"{next(n)}. When it asks for the token, open this page in your browser and expand Runners:",
         f"     {project}/-/settings/ci_cd",
         f"   Newer GitLab: New project runner, {tick}, Create runner, copy the token (glrt-...).",
         "   Older GitLab: under \"Specific runners\", copy the registration token (often GR1348941...).",
-        "   Paste it into the script. The token stays on that machine.",
+        "   Use the copy button next to the token, and paste it into the script. It stays on that machine.",
         "",
-        "   Already have a runner on another project (e.g. listed under \"Other available runners\")?",
-        "   Click \"Enable for this project\" instead of all this, and if it has a tag, put that tag",
-        "   under `tags:` in .gitlab-ci.yml (or `brain config runner_tag <tag>` before `brain runner`).",
+        f"{next(n)}. Check the runner: on the same page it should now be listed for this project with a green",
+        "   (online) dot. Other runners enabled for this project that take untagged jobs could pick up the",
+        "   build instead: to test yours, disable them for this project (\"Disable for this project\").",
+    ]
+    if private:
+        repo = tool.removeprefix("git+").split("@")[0]
+        out += [
+            "",
+            f"{next(n)}. Give the build access to build-a-brain: each build installs it from {repo},",
+            "   which is private. Create a read-only token for it (on GitHub: Settings -> Developer",
+            "   settings -> Fine-grained tokens, only that repository, Contents: read-only), then add it at",
+            f"     {project}/-/settings/ci_cd  ->  Variables  ->  Add variable",
+            "   Key GITHUB_TOKEN, the token as value, Mask variable ticked.",
+        ]
+    out += [
         "",
-        "4. Start the first build: `brain sync` here, or in GitLab Build -> Pipelines -> Run pipeline.",
+        f"{next(n)}. Start the first build: " + ("`brain sync` here (it also pushes the CI file)"
+                                                 if not pushed else "`brain sync` here")
+        + ", or in GitLab Build -> Pipelines -> Run pipeline.",
         "   Watch it under Build -> Pipelines; when it passes, Deploy -> Pages shows the site's address.",
-        "   \"stuck\" means no runner has picked the job up: check the runner shows as online under",
-        "   Settings -> CI/CD -> Runners.",
+        "   \"stuck\": no runner picked the job up (check step 4). A failed job: open it and read the log.",
+        "",
+        "   Already have a working runner on another project (listed under \"Other available runners\")?",
+        "   \"Enable for this project\" is a shortcut to all of the above; if it has a tag, put that tag",
+        "   under `tags:` in .gitlab-ci.yml (or `brain config runner_tag <tag>` before `brain runner`).",
     ]
     return out
 
