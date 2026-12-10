@@ -8,6 +8,8 @@ who clones it):
     gitlab: https://gitlab.example.com     GitLab address
     group: my-group                        account or group new brains go into
     runner_tag: my-runner                  CI runner tag for publishing sites (optional)
+    pages: pages.example.com               GitLab Pages domain: site addresses are
+                                           https://<group>.<pages>/<project>/
 
 No token: `brain build` creates the GitLab project by pushing to a new address, with
 the sign-in git already uses on this computer.
@@ -26,6 +28,7 @@ KEYS = {
     "gitlab": "GitLab address, e.g. https://gitlab.example.com",
     "group": "account or group new brains are created in",
     "runner_tag": "CI runner tag used to publish brain sites (optional)",
+    "pages": "GitLab Pages domain, e.g. pages.example.com (works out each brain's site address)",
 }
 
 

@@ -123,7 +123,8 @@ def cmd_site(args) -> int:
 
 
 def cmd_runner(args) -> int:
-    for line in runner.setup(project.load(args.root), executor=args.executor, script=args.script):
+    for line in runner.setup(project.load(args.root), executor=args.executor, script=args.script,
+                             site=args.site):
         print(line)
     return 0
 
@@ -253,6 +254,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "brain and Node installed on the runner's machine")
     p.add_argument("--script", type=Path, help="where to write the setup script "
                    "(default: .brain/setup-runner.sh)")
+    p.add_argument("--site", metavar="ADDRESS", help="the site's address, if GitLab publishes it "
+                   "somewhere else than https://<group>.<pages domain>/<project>/")
     p.set_defaults(func=cmd_runner)
 
     p = sub.add_parser("config", help="your settings: GitLab address and group for new brains")
