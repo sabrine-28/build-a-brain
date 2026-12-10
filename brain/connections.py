@@ -66,7 +66,6 @@ def refresh(brain: Brain, conn: dict, collect=None) -> str:
     data = collect(settings, conn["share"])
     folder = brain.vault / DATASET_DIR
     write_files(folder, _slug(conn["user"]), data)
-    write_manifest(folder)
     return f"{conn['id']}: {len(data.get('processes', []))} processes -> vault/{DATASET_DIR}/{_slug(conn['user'])}.md"
 
 
@@ -83,7 +82,8 @@ def _exporter(conn: dict):
 
 
 def write_manifest(folder: Path) -> None:
-    """index.json lists every person's file: the dashboard reads it."""
+    """index.json lists every person's file: the dashboard reads it. `brain site` writes it
+    when it builds; it is not committed, so people sharing results never conflict on it."""
     files = sorted(p.name for p in folder.glob("*.json") if p.name != "index.json")
     (folder / "index.json").write_text(json.dumps({"files": files}) + "\n", encoding="utf-8", newline="\n")
 

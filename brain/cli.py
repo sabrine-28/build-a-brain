@@ -5,6 +5,7 @@
   brain add <url|folder>         import a wiki or repository into a new vault folder
   brain update [<id>...]         bring in changes from sources and connected databases
   brain connect aiida ...        connect an AiiDA profile (results on the Datasets page)
+  brain push-results --repo URL  refresh and push your AiiDA results, without a clone
   brain sync                     share your changes and get everyone else's
   brain site [--serve]           build the website
   brain config [<key> <value>]   your settings: GitLab address and group for new brains
@@ -18,7 +19,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from brain import build, connections, gitsync, project, runner, settings, site, sources
+from brain import build, connections, gitsync, project, remote, runner, settings, site, sources
 from brain.init import init
 from brain.project import BrainError
 
@@ -69,9 +70,20 @@ def cmd_remove(args) -> int:
 
 
 def cmd_connect(args) -> int:
+    if args.repo:
+        for line in remote.connect(args.repo, profile=args.profile, user=args.user, share=args.share,
+                                   machine=args.machine, cid=args.id, exporter=args.exporter):
+            print(line)
+        return 0
     brain = project.load(args.root)
     print(connections.connect_aiida(brain, profile=args.profile, user=args.user, share=args.share,
                                     machine=args.machine, cid=args.id, exporter=args.exporter))
+    return 0
+
+
+def cmd_push_results(args) -> int:
+    for line in remote.push_results(args.repo, ids=args.id):
+        print(line)
     return 0
 
 
@@ -213,7 +225,15 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--id", help="short name for the connection (default: aiida-<your name>)")
     a.add_argument("--exporter", help="your own export function, package.module:function "
                    "(default: the built-in AiiDA export)")
+    a.add_argument("--repo", metavar="URL", help="the brain's git URL: connect without a clone of "
+                   "the brain (results are written, committed and pushed in one go)")
     a.set_defaults(func=cmd_connect)
+
+    p = sub.add_parser("push-results", help="refresh your AiiDA results in a brain and push them, "
+                       "without a clone (after `brain connect aiida --repo`; e.g. from cron)")
+    p.add_argument("--repo", metavar="URL", required=True, help="the brain's git URL")
+    p.add_argument("--id", action="append", help="connection id(s) (default: this machine's)")
+    p.set_defaults(func=cmd_push_results)
 
     p = sub.add_parser("sync", help="share your changes and get everyone else's (git pull + push)")
     p.add_argument("-m", "--message", help="commit message")

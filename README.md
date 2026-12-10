@@ -196,6 +196,8 @@ Variables) and use it in the `BUILD_A_BRAIN` URL. A shell runner needs no token.
 | `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
 | `brain remove <id>` | Forgets a source. Its pages stay in the brain |
 | `brain connect aiida --profile P --user "First Last" --share <group>...` | Connects an AiiDA profile; `brain update` then writes that person's runs to the Datasets page |
+| `brain connect aiida --repo <url> ...` | The same without a clone of the brain: connects, writes the results, commits and pushes |
+| `brain push-results --repo <url>` | Refreshes and pushes this machine's AiiDA results without a clone (e.g. from cron) |
 | `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again |
 | `brain site [--serve]` | Builds the website into `public/`: a top-bar tab per vault folder, the graph home page, the Datasets dashboard |
 | `brain site --ci <address>` | Writes the GitLab Pages CI file for publishing at that address |
@@ -235,6 +237,35 @@ brain connect aiida --profile my-profile --user "Ada Lovelace" --share my-group
 brain update        # writes vault/datasets/aiida/ada-lovelace.json and .md
 brain sync
 ```
+
+**Without a clone of the brain.** Where AiiDA runs, install build-a-brain with AiiDA and
+point at the brain's git URL:
+
+```bash
+pip install "build-a-brain[aiida] @ git+https://github.com/sabrine-28/build-a-brain.git"
+brain connect aiida --repo https://gitlab.example.com/my-group/my-brain.git \
+  --profile my-profile --user "Ada Lovelace" --share my-group
+```
+
+That saves the connection, writes your results, commits and pushes, in one go. It uses a
+small hidden copy of the brain in `~/.cache/build-a-brain/brains/` with only `brain.yml`
+and `vault/datasets/` (no history, no other pages), and the git sign-in this machine
+already has. To keep the Datasets page up to date, run this whenever you like, or from
+cron:
+
+```bash
+brain push-results --repo https://gitlab.example.com/my-group/my-brain.git
+```
+
+```
+*/5 * * * *  brain push-results --repo https://gitlab.example.com/my-group/my-brain.git >> ~/brain-results.log 2>&1
+```
+
+It refreshes this machine's connections (`--id` picks others), and pushes only when
+something changed. Each person writes only their own results files, so several people
+can push at the same time; if someone pushed in between, it fetches and tries again. The
+Datasets list (`index.json`) is written by `brain site` when the site is built, so it is
+never committed.
 
 The built-in export lists every process in the shared groups: label, process type,
 state, dates, computer, the formula of a structure input, and scalar outputs (numbers and

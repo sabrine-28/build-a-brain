@@ -1,0 +1,103 @@
+"""Work on a brain without cloning it: a small hidden copy in the user cache.
+
+For people who only share AiiDA results. `brain connect aiida --repo <url>` and
+`brain push-results --repo <url>` keep a shallow, sparse copy of the brain in
+~/.cache/build-a-brain/brains/: only the files at the top (brain.yml, brain.lock),
+the vault's home page and vault/datasets/, no history. Each run fetches the newest
+commit, discards anything local (results are written again from AiiDA every time),
+writes this person's results, commits and pushes; if someone pushed in between, it
+starts again (three tries). Each person only writes their own results files, so pushes
+do not conflict.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import socket
+from pathlib import Path
+
+from brain import connections, project
+from brain.project import BrainError, git
+
+SPARSE = ["vault/datasets"]
+TRIES = 3
+
+
+def cache_dir(url: str) -> Path:
+    from brain.site import _cache_root
+    name = re.sub(r"(\.git)?/*$", "", url.rstrip("/")).rsplit("/", 1)[-1] or "brain"
+    key = hashlib.sha1(url.strip().lower().encode()).hexdigest()[:10]
+    return _cache_root() / "brains" / f"{name}-{key}"
+
+
+def checkout(url: str) -> Path:
+    """The hidden copy of the brain at `url`, at its newest commit."""
+    path = cache_dir(url)
+    if not (path / ".git").exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        proc = git(path.parent, "clone", "--quiet", "--depth", "1", "--filter=blob:none", "--sparse",
+                   url, path.name)
+        if proc.returncode != 0:
+            raise BrainError(f"could not reach the brain at {url}:\n{(proc.stderr or proc.stdout).strip()}")
+        git(path, "sparse-checkout", "set", *SPARSE, check=True)
+    else:
+        branch = _branch(path)
+        proc = git(path, "fetch", "--quiet", "--depth", "1", "origin", branch)
+        if proc.returncode != 0:
+            raise BrainError(f"could not fetch the brain from {url}:\n{(proc.stderr or proc.stdout).strip()}")
+        git(path, "reset", "--quiet", "--hard", "FETCH_HEAD", check=True)
+    if not (path / project.CONFIG).is_file():
+        raise BrainError(f"{url} is not a brain (no {project.CONFIG})")
+    return path
+
+
+def _branch(path: Path) -> str:
+    return git(path, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() or "main"
+
+
+def _cycle(url: str, apply, message: str) -> list[str]:
+    """Fetch, apply(brain) -> lines, commit, push; again if the push was rejected."""
+    for attempt in range(1, TRIES + 1):
+        path = checkout(url)
+        lines = apply(project.load(path))
+        git(path, "add", "-A", "--", project.CONFIG, *SPARSE, check=True)
+        if not git(path, "diff", "--cached", "--name-only").stdout.strip():
+            return lines + ["nothing new to share"]
+        git(path, "commit", "--quiet", "-m", message, check=True)
+        push = git(path, "push", "--quiet", "origin", f"HEAD:{_branch(path)}")
+        if push.returncode == 0:
+            return lines + [f"shared with {url}"]
+        if attempt == TRIES or "rejected" not in (push.stderr + push.stdout) and \
+                "fetch first" not in (push.stderr + push.stdout):
+            raise BrainError(f"could not push to {url}:\n{(push.stderr or push.stdout).strip()}")
+    return []
+
+
+def connect(url: str, *, profile: str, user: str, share: list[str], machine: str | None = None,
+            cid: str | None = None, exporter: str | None = None, collect=None) -> list[str]:
+    machine = machine or socket.gethostname()
+
+    def apply(brain):
+        out = [connections.connect_aiida(brain, profile=profile, user=user, share=share,
+                                         machine=machine, cid=cid, exporter=exporter)]
+        conn = brain.connections()[-1]
+        out.append(connections.refresh(project.load(brain.root), conn, collect=collect))
+        return out
+    lines = _cycle(url, apply, f"Connect AiiDA: {user} ({machine})")
+    return lines + [f"Keep it up to date: brain push-results --repo {url}   (e.g. from cron)"]
+
+
+def push_results(url: str, ids: list[str] | None = None, collect=None) -> list[str]:
+    host = socket.gethostname()
+
+    def apply(brain):
+        conns = [c for c in brain.connections() if c.get("kind") == "aiida"]
+        chosen = [c for c in conns if c["id"] in ids] if ids else \
+                 [c for c in conns if c.get("machine") == host]
+        if not chosen:
+            known = ", ".join(f"{c['id']} ({c.get('machine', '?')})" for c in conns) or "none"
+            raise BrainError(f"no AiiDA connection for this machine ({host}) in {url}; connections: "
+                             f"{known}. Use --id, or `brain connect aiida --repo {url} ...` first")
+        return [connections.refresh(brain, c, collect=collect) for c in chosen]
+    return _cycle(url, apply, f"Results: {host}")
