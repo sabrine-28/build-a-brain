@@ -185,14 +185,18 @@ brain connect aiida --repo https://gitlab.example.com/my-group/my-brain.git \
 ```
 
 That saves the connection, writes your results, commits and pushes; the site rebuilds
-with them. To keep the Datasets page up to date, run `brain push-results` from cron:
+with them. The machine remembers the connection, so to keep the Datasets page up to date,
+run `brain push-results` (no arguments) from cron:
 
 ```
-*/5 * * * *  brain push-results --repo https://gitlab.example.com/my-group/my-brain.git >> ~/brain-results.log 2>&1
+*/5 * * * *  brain push-results >> ~/brain-results.log 2>&1
 ```
 
-It pushes only when something changed. Each person shares their own results; several
-people can push at the same time.
+It pushes to every brain this machine is connected to, only when something changed. Each
+person shares their own results; several people can push at the same time. With AiiDA in
+a container, run it inside: `docker exec <container> bash -lc 'brain push-results'`.
+Where cron has no other way to sign in to GitLab, use the brain's SSH address
+(`git@gitlab.example.com:my-group/my-brain.git`) for `--repo`.
 
 ### Step 8. Everyday use
 
@@ -289,7 +293,7 @@ brain sync
 | `brain remove <id>` | Forgets a source. Its pages stay in the brain |
 | `brain connect aiida --profile P --user "First Last" --share <group>...` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
 | `brain connect aiida --repo <url> ...` | The same without a clone: connects, writes the results, commits and pushes |
-| `brain push-results --repo <url>` | Refreshes and pushes this machine's AiiDA results without a clone (e.g. from cron) |
+| `brain push-results [--repo <url>] [--add-group G]` | Refreshes and pushes this machine's AiiDA results to every brain it is connected to (or one), without a clone (e.g. from cron); `--add-group` shares another group first |
 | `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again |
 | `brain site [--serve]` | Builds the website into `public/`: a top-bar tab per vault folder, the graph home page, the Datasets dashboard |
 | `brain site --ci <address>` | Writes the GitLab Pages CI file for publishing at that address |
@@ -370,9 +374,11 @@ brain sync
 
 `--repo` (step 7) does the same without a clone, using a small hidden copy in
 `~/.cache/build-a-brain/brains/` with only `brain.yml` and `vault/datasets/` (no
-history, no other pages). `brain push-results` refreshes this machine's connections
-(`--id` picks others), pushes only when something changed, and tries again if someone
-pushed in between. The Datasets list (`index.json`) is written by `brain site`, never
+history, no other pages). The connection is remembered in your personal settings, so
+`brain push-results` needs no arguments; it refreshes this machine's connections (`--id`
+picks others), pushes only when something changed, and tries again if someone pushed in
+between. A tool can call `brain push-results --add-group <group>` after submitting runs
+(dftflow's `dftflow run` does). The Datasets list (`index.json`) is written by `brain site`, never
 committed, so people pushing results never conflict.
 
 The built-in export lists every process in the shared groups: label, process type,
