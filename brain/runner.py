@@ -70,10 +70,15 @@ def setup(brain: Brain, executor: str = "docker", script: Path | None = None) ->
         "   It checks GitLab Runner" + (" and Docker" if executor == "docker" else ", brain and Node")
         + ", sorts out the server's certificate, asks for the token, registers the runner and checks it.",
         "",
-        "3. When it asks for the token, open this page in your browser:",
-        f"     {project}/-/settings/ci_cd   ->  Runners  ->  New project runner",
-        f"   {tick[0].upper() + tick[1:]}, click Create runner, and copy the token (glrt-...).",
+        "3. When it asks for the token, open this page in your browser and expand Runners:",
+        f"     {project}/-/settings/ci_cd",
+        f"   Newer GitLab: New project runner, {tick}, Create runner, copy the token (glrt-...).",
+        "   Older GitLab: under \"Specific runners\", copy the registration token (often GR1348941...).",
         "   Paste it into the script. The token stays on that machine.",
+        "",
+        "   Already have a runner on another project (e.g. listed under \"Other available runners\")?",
+        "   Click \"Enable for this project\" instead of all this, and if it has a tag, put that tag",
+        "   under `tags:` in .gitlab-ci.yml (or `brain config runner_tag <tag>` before `brain runner`).",
         "",
         "4. Start the first build: `brain sync` here, or in GitLab Build -> Pipelines -> Run pipeline.",
         "   Watch it under Build -> Pipelines; when it passes, Deploy -> Pages shows the site's address.",
@@ -198,9 +203,10 @@ TLS_ARGS=()
 $SUDO test -s "$CA_FILE" && TLS_ARGS=(--tls-ca-file "$CA_FILE")
 
 step "4. Runner token"
-echo "In your browser, open:  $PROJECT/-/settings/ci_cd"
-echo "Runners -> New project runner -> $( [ -n "$TAG" ] && echo "tag: $TAG" || echo 'tick "Run untagged jobs"' ) -> Create runner."
-echo "Copy the token GitLab shows (it starts with glrt-)."
+echo "In your browser, open:  $PROJECT/-/settings/ci_cd  and expand Runners."
+echo "  Newer GitLab: New project runner -> $( [ -n "$TAG" ] && echo "tag: $TAG" || echo 'tick "Run untagged jobs"' ) -> Create runner;"
+echo "                copy the token it shows (glrt-...)."
+echo "  Older GitLab: under \"Specific runners\", copy the registration token (often GR1348941...)."
 if [ -n "${{RUNNER_TOKEN:-}}" ]; then
   TOKEN="$RUNNER_TOKEN"; echo "Using the token in RUNNER_TOKEN."
 else
@@ -212,11 +218,13 @@ TOKEN=$(printf '%s' "$TOKEN" | sed 's/\x1b\[20[01]~//g' | tr -cd 'A-Za-z0-9._-')
 [ -n "$TOKEN" ] || stop "no token given"
 echo "Token: ${{TOKEN:0:5}}... (${{#TOKEN}} characters)"
 case "$TOKEN" in
-  glrt-*) ;;
-  *) stop "that is not a runner token: it should start with glrt-. Copy it from the page GitLab shows after Create runner" ;;
+  glrt-*) KIND=runner ;;
+  glpat-*|ghp_*|github_pat_*) stop "that is an access token, not a runner token: copy the token from the project's Runners settings" ;;
+  *) KIND=registration ;;
 esac
 CURL_CA=()
 $SUDO test -s "$CA_FILE" && $SUDO cat "$CA_FILE" > "$WORK/ca.pem" && CURL_CA=(--cacert "$WORK/ca.pem")
+if [ "$KIND" = runner ]; then
 CODE=$(curl -sS -o "$WORK/verify.txt" -w '%{{http_code}}' --max-time 20 "${{CURL_CA[@]}}" \
   -X POST "$GITLAB/api/v4/runners/verify" --data-urlencode "token=$TOKEN" || true)
 case "$CODE" in
@@ -224,13 +232,24 @@ case "$CODE" in
   403) stop "GitLab does not know this token (403): the runner was deleted, or the token is from another runner or was copied incompletely. Create a new project runner at $PROJECT/-/settings/ci_cd and use its token (the copy button next to it)" ;;
   *) stop "could not check the token with $GITLAB (HTTP ${{CODE:-none}}): $(head -c 300 "$WORK/verify.txt" 2> /dev/null)" ;;
 esac
+else
+  echo "A registration token (older GitLab): GitLab checks it when the runner registers."
+fi
 
 step "5. Registering the runner"
 EXTRA=()
 [ "$EXECUTOR" = docker ] && EXTRA=(--docker-image node:22)
-$SUDO gitlab-runner register --non-interactive --url "$GITLAB" --token "$TOKEN" \
-  --name "$NAME" --executor "$EXECUTOR" "${{EXTRA[@]}}" "${{TLS_ARGS[@]}}"
-unset TOKEN
+if [ "$KIND" = runner ]; then
+  AUTH=(--token "$TOKEN")
+else
+  # Older GitLab: the runner's tags and untagged setting are given here, not in GitLab.
+  AUTH=(--registration-token "$TOKEN" --locked=false)
+  if [ -n "$TAG" ]; then AUTH+=(--tag-list "$TAG" --run-untagged=false); else AUTH+=(--run-untagged=true); fi
+fi
+$SUDO gitlab-runner register --non-interactive --url "$GITLAB" "${{AUTH[@]}}" \
+  --name "$NAME" --executor "$EXECUTOR" "${{EXTRA[@]}}" "${{TLS_ARGS[@]}}" \
+  || stop "registering failed (see above). With a registration token, a 403 means it was reset or copied incompletely"
+unset TOKEN AUTH
 
 step "6. Checking"
 $SUDO gitlab-runner verify --name "$NAME"

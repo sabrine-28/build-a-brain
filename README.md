@@ -150,7 +150,7 @@ only.
 
 What the script does, by hand:
 
-1. In the brain's GitLab project: Settings → CI/CD → Runners → **New project runner**.
+1. In the brain's GitLab project: Settings → CI/CD → Runners. Newer GitLab: **New project runner** (token `glrt-...`). Older GitLab: copy the registration token under **Specific runners** and use `--registration-token` instead of `--token` below. If a working runner is listed under **Other available runners**, click **Enable for this project** instead, and put its tag under `tags:` in `.gitlab-ci.yml`.
    Tick **Run untagged jobs** (or give it a tag and set `brain config runner_tag <tag>`
    before building), create it, and copy the token GitLab shows.
 2. On a machine that stays on (a workstation or server), install
