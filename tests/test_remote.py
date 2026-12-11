@@ -183,3 +183,20 @@ def test_connect_cli_share_is_optional():
     args = build_parser().parse_args(["connect", "aiida", "--profile", "p", "--user", "Ada",
                                       "--repo", "x", "--configure"])
     assert args.share == [] and args.configure
+
+
+def test_connect_prints_the_cron_line(tmp_path, shared, monkeypatch):
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    monkeypatch.setattr(remote, "in_container", lambda: False)
+    lines = remote.connect(shared, profile="p", user="Ada", share=[], configure=True, collect=no_aiida)
+    assert any(line.strip().startswith("*/5 * * * *") and "push-results" in line for line in lines)
+    assert not any("docker exec" in line for line in lines)
+
+
+def test_cron_line_in_a_container_runs_docker_exec_on_the_host(monkeypatch):
+    monkeypatch.setattr(remote, "in_container", lambda: True)
+    monkeypatch.setattr(remote.socket, "gethostname", lambda: "abc123")
+    lines = remote.cron_hint("https://gitlab.example.com/g/brain.git")
+    assert any("docker exec abc123 bash -lc" in line for line in lines)
+    assert any("HOST" in line for line in lines) and any("SSH" in line for line in lines)
+    assert not any("SSH" in line for line in remote.cron_hint("git@gitlab.example.com:g/brain.git"))

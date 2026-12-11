@@ -15,7 +15,9 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import re
+import shutil
 import socket
+import sys
 from pathlib import Path
 
 from brain import connections, project, settings
@@ -97,7 +99,27 @@ def connect(url: str, *, profile: str, user: str, share: list[str], machine: str
         settings.remember_results(url, chosen[-1])
     return lines + [f"Remembered on this machine: `brain push-results` (with --add-group <group>, as "
                     f"dftflow run calls it, or from cron) now pushes to {url} and every other brain "
-                    f"this machine is connected to"]
+                    f"this machine is connected to"] + cron_hint(url)
+
+
+def in_container() -> bool:
+    return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
+
+
+def cron_hint(url: str) -> list[str]:
+    """The crontab line that keeps the Datasets page up to date (runs that finish later)."""
+    exe = shutil.which("brain") or str(Path(sys.argv[0]).resolve())
+    out = ["", "To keep finished runs up to date, add this to crontab (`crontab -e`):"]
+    if in_container():
+        out += [f"  on the HOST, not in this container ({socket.gethostname()} is its id here):",
+                f"  */5 * * * *  docker exec {socket.gethostname()} bash -lc '{exe} push-results' "
+                f">> ~/brain-results.log 2>&1"]
+    else:
+        out += [f"  */5 * * * *  {exe} push-results >> ~/brain-results.log 2>&1"]
+    if url.startswith(("http://", "https://")):
+        out += ["Cron cannot type a password: use git's stored sign-in, or connect with the brain's SSH "
+                "address (git@host:group/brain.git) instead."]
+    return out
 
 
 def push_results(url: str, ids: list[str] | None = None, collect=None,

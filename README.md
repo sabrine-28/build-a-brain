@@ -201,6 +201,9 @@ remembers the brain in your personal settings. Run it again with another `--repo
 another brain: `brain push-results` pushes to all of them. Running it again for the same
 brain updates the profile or name and keeps the groups it already shares. Check it with
 `cat ~/.config/build-a-brain/config.yml` (a `results:` entry per brain).
+Both forms end by printing the crontab line below for this machine, with the full path to
+`brain` (cron's `PATH` rarely has it), or the host-side `docker exec` line when run inside a
+container.
 
 The machine remembers the connection, so to keep the Datasets page up to date,
 run `brain push-results` (no arguments) from cron:
