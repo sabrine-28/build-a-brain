@@ -72,14 +72,18 @@ title: My team's brain              # shown on the site
 search_suggestions: [setup, results, methods]   # offered under the home page's search box
 
 sources:                            # wikis, repositories, folders, files
-  - url: https://gitlab.example.com/my-group/my-project.wiki.git
+  - id: example
+    url: https://gitlab.example.com/my-group/my-project.wiki.git
     folder: my-project              # where its pages go in the brain
     label: My project wiki          # its name on the site
     exclude: [Sandbox, Drafts/]     # pages and folders not to import
+    branch: main
 
 applications:                       # software the team uses: its docs/ folder
-  - url: https://github.com/me/my-tool.git
+  - id: tool
+    url: https://github.com/me/my-tool.git
     label: My tool
+    path: docs
 ```
 
 More keys are in [Recipe keys and options](#recipe-keys-and-options).
