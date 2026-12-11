@@ -404,3 +404,54 @@ public/          the built site (not committed)
 
 The Quartz template in `brain/quartz/` is Quartz 4.5.2 (MIT licence, `brain/quartz/LICENSE.txt`)
 with added components (graph home page, top bar, Datasets dashboard).
+
+## Undo an update or sync
+
+`brain update` and `brain sync` now save a local checkpoint before changing the
+brain. One update command is one action, even when it imports several sources or
+only some sources succeed.
+
+```bash
+brain history
+brain undo --dry-run
+brain undo
+```
+
+Local undo restores the files changed by the most recent recorded update/sync,
+including imported assets and `brain.lock`. It also restores the pre-sync Git
+HEAD and staging state. Edits that existed before sync remain local edits, and
+unrelated edits made afterward remain in place. If later edits overlap affected
+files, or Git history/staging has changed, undo stops instead of overwriting them.
+Repeated undo walks backward through recorded actions when their states still
+match. It cannot undo actions from before checkpoints were installed.
+
+A local undo does **not** undo a push on the server. The next sync may bring those
+remote changes back. To reverse the changes you shared instead:
+
+```bash
+brain undo --shared --dry-run
+brain undo --shared
+# Review the corrective commit, then:
+brain sync
+```
+
+Shared undo creates a new revert commit for the local commit made by the latest
+sync. It preserves commits pulled from teammates, never force-pushes, and never
+pushes automatically. It requires a clean working tree and stops if the revert
+conflicts. A sync that only pulled changes has no local commit to reverse.
+Finishing a previously conflicted merge is not treated as a new personal commit.
+
+Checkpoints are stored in `.brain/history/`, outside the published vault and Git
+history. They include private copies of tracked/unignored project files and vault
+files, with identical content stored once. They do not modify upstream sources
+or AiiDA databases. Generated `public/` output and source caches are excluded;
+rebuild the site after undo. Keep `.brain/` ignored and do not delete its history
+if you need recovery. There is no automatic retention/pruning yet.
+
+Each undo saves another recovery checkpoint before restoring anything. Normal
+command failures and merge conflicts are recorded and can be undone. If a process
+is forcibly killed, inspect the PID in `.brain/history/operation.lock` and ensure
+it is no longer running before removing that lock. An incomplete final checkpoint
+requires manual recovery from the saved objects; do not guess a Git reset.
+Symlinked content and non-file repository entries are rejected before the action.
+Do not run Git or edit affected files concurrently with an update, sync or undo.
