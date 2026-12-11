@@ -27,10 +27,11 @@ DATASET_DIR = "datasets/aiida"
 def connect_aiida(brain: Brain, *, profile: str, user: str, share: list[str],
                   machine: str | None = None, cid: str | None = None,
                   exporter: str | None = None) -> str:
-    if not share:
-        raise BrainError("say what to share with --share <AiiDA group>")
     cid = cid or f"aiida-{_slug(user)}"
-    targets = [_target(s) for s in share]
+    targets = [_target(s) for s in share or []]
+    old = next((c for c in brain.connections() if c.get("id") == cid), None)
+    if not targets and old:
+        targets = list(old.get("share") or [])    # reconfiguring keeps the groups already shared
     entry = {"id": cid, "kind": "aiida", "profile": profile, "user": user, "share": targets}
     if machine:
         entry["machine"] = machine
@@ -41,6 +42,9 @@ def connect_aiida(brain: Brain, *, profile: str, user: str, share: list[str],
     brain.config["connections"] = conns + [entry]
     brain.save_config()
     verb = "updated" if replaced else "added"
+    if not targets:
+        return f"connection {cid} {verb} (AiiDA profile {profile}, no groups shared yet). " \
+               f"Share one later with `brain push-results --add-group <group>` (dftflow run does)."
     return f"connection {cid} {verb} (AiiDA profile {profile}, {len(targets)} shared). " \
            f"Run `brain update {cid}` where that profile runs, then `brain sync`."
 
@@ -49,6 +53,8 @@ def refresh(brain: Brain, conn: dict, collect=None) -> str:
     """Write one connection's results into the vault. `collect` is for tests."""
     if conn.get("kind") != "aiida":
         raise BrainError(f"{conn.get('id')}: unknown kind {conn.get('kind')!r}")
+    if not conn.get("share"):
+        return f"{conn['id']}: no AiiDA groups shared yet; nothing written"
     settings = {"user": conn["user"], "profile": conn["profile"], "machine": conn.get("machine"),
                 "share": conn["share"]}
     if collect is None:
