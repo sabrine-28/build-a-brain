@@ -185,7 +185,24 @@ brain connect aiida --repo https://gitlab.example.com/my-group/my-brain.git \
 ```
 
 That saves the connection, writes your results, commits and pushes; the site rebuilds
-with them. The machine remembers the connection, so to keep the Datasets page up to date,
+with them.
+
+**No group to share yet?** `--share` is optional. To only point this machine at a brain, so
+that later `dftflow run` calls (which run `brain push-results --add-group <group>`) push
+there, configure it once:
+
+```bash
+brain connect aiida --configure --repo https://gitlab.example.com/my-group/my-brain.git \
+  --profile my-profile --user "Ada Lovelace"
+```
+
+This pushes only the connection (no results, and AiiDA need not be installed yet) and
+remembers the brain in your personal settings. Run it again with another `--repo` to add
+another brain: `brain push-results` pushes to all of them. Running it again for the same
+brain updates the profile or name and keeps the groups it already shares. Check it with
+`cat ~/.config/build-a-brain/config.yml` (a `results:` entry per brain).
+
+The machine remembers the connection, so to keep the Datasets page up to date,
 run `brain push-results` (no arguments) from cron:
 
 ```
@@ -291,8 +308,9 @@ brain sync
 | `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |
 | `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
 | `brain remove <id>` | Forgets a source. Its pages stay in the brain |
-| `brain connect aiida --profile P --user "First Last" --share <group>...` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
+| `brain connect aiida --profile P --user "First Last" [--share <group>...]` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
 | `brain connect aiida --repo <url> ...` | The same without a clone: connects, writes the results, commits and pushes |
+| `brain connect aiida --configure --repo <url> --profile P --user "First Last"` | Only saves the connection and remembers the brain on this machine; groups come later with `brain push-results --add-group` (as `dftflow run` does) |
 | `brain push-results [--repo <url>] [--add-group G]` | Refreshes and pushes this machine's AiiDA results to every brain it is connected to (or one), without a clone (e.g. from cron); `--add-group` shares another group first |
 | `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again |
 | `brain site [--serve]` | Builds the website into `public/`: a top-bar tab per vault folder, the graph home page, the Datasets dashboard |

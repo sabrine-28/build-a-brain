@@ -135,3 +135,51 @@ def test_connect_remembers_and_push_results_needs_no_repo(tmp_path, shared, monk
 def test_push_remembered_without_connections(tmp_path, monkeypatch):
     with pytest.raises(BrainError, match="no brain yet"):
         remote.push_remembered(collect=collector(1))
+
+
+def no_aiida(settings, share):
+    raise AssertionError("configure must not export results")
+
+
+def test_configure_saves_the_brain_without_groups_and_dftflow_push_works(tmp_path, shared, monkeypatch):
+    from brain import settings
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    lines = remote.connect(shared, profile="p", user="Ada", share=[], configure=True, collect=no_aiida)
+    assert any("no groups shared yet" in line for line in lines)
+    assert settings.results() == [{"repo": shared, "id": "aiida-ada"}]
+    server = on_server(shared, tmp_path, "check")
+    assert project.load(server).connection("aiida-ada")["share"] == []
+    assert not (server / "vault/datasets/aiida/ada.json").exists()
+    # Nothing shared yet: a plain push-results (cron) writes nothing.
+    assert remote.push_remembered(collect=no_aiida)[-1].endswith("nothing new to share")
+    # Like `dftflow run`: the first group is added and the results pushed.
+    lines = remote.push_remembered(collect=collector(7), add_share=["batch1"])
+    assert any("now sharing group batch1" in line for line in lines)
+    server = on_server(shared, tmp_path, "check2")
+    assert project.load(server).connection("aiida-ada")["share"] == ["group:batch1"]
+    assert json.loads((server / "vault/datasets/aiida/ada.json").read_text())["processes"][0]["pk"] == 7
+
+
+def test_configure_another_brain_adds_it_and_reconfiguring_keeps_groups(tmp_path, shared, monkeypatch):
+    from brain import settings
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    other = tmp_path / "server" / "other.git"
+    git(other.parent, "init", "-q", "--bare", "-b", "main", other.name)
+    init(tmp_path / "local2", remote=str(other))
+    git(tmp_path / "local2", "push", "-q", "origin", "main")
+    remote.connect(shared, profile="p", user="Ada", share=["runs"], collect=collector(1))
+    remote.connect(str(other), profile="p", user="Ada", share=[], configure=True, collect=no_aiida)
+    assert settings.results() == [{"repo": shared, "id": "aiida-ada"}, {"repo": str(other), "id": "aiida-ada"}]
+    # Configuring the first brain again (no --share) keeps the groups it already shares.
+    remote.connect(shared, profile="p2", user="Ada", share=[], configure=True, collect=no_aiida)
+    conn = project.load(on_server(shared, tmp_path, "check")).connection("aiida-ada")
+    assert conn["share"] == ["group:runs"] and conn["profile"] == "p2"
+    lines = remote.push_remembered(collect=collector(2), add_share=["b2"])
+    assert sum("shared with" in line for line in lines) == 2
+
+
+def test_connect_cli_share_is_optional():
+    from brain.cli import build_parser
+    args = build_parser().parse_args(["connect", "aiida", "--profile", "p", "--user", "Ada",
+                                      "--repo", "x", "--configure"])
+    assert args.share == [] and args.configure

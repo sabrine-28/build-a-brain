@@ -76,7 +76,11 @@ def _cycle(url: str, apply, message: str) -> list[str]:
 
 
 def connect(url: str, *, profile: str, user: str, share: list[str], machine: str | None = None,
-            cid: str | None = None, exporter: str | None = None, collect=None) -> list[str]:
+            cid: str | None = None, exporter: str | None = None, collect=None,
+            configure: bool = False) -> list[str]:
+    """Connect this machine's AiiDA profile to the brain at `url` and remember the brain here.
+    With `configure` (or no groups to share), only the connection is saved and pushed: no
+    results are exported, and AiiDA need not be installed yet."""
     machine = machine or socket.gethostname()
 
     def apply(brain):
@@ -84,14 +88,16 @@ def connect(url: str, *, profile: str, user: str, share: list[str], machine: str
                                          machine=machine, cid=cid, exporter=exporter)]
         conn = brain.connections()[-1]
         chosen.append(conn["id"])
-        out.append(connections.refresh(project.load(brain.root), conn, collect=collect))
+        if not configure:
+            out.append(connections.refresh(project.load(brain.root), conn, collect=collect))
         return out
     chosen: list[str] = []
     lines = _cycle(url, apply, f"Connect AiiDA: {user} ({machine})")
     if chosen:
         settings.remember_results(url, chosen[-1])
-    return lines + ["Keep it up to date: brain push-results   (e.g. from cron; it pushes to every "
-                    "brain this machine is connected to)"]
+    return lines + [f"Remembered on this machine: `brain push-results` (with --add-group <group>, as "
+                    f"dftflow run calls it, or from cron) now pushes to {url} and every other brain "
+                    f"this machine is connected to"]
 
 
 def push_results(url: str, ids: list[str] | None = None, collect=None,

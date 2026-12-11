@@ -80,7 +80,8 @@ def cmd_remove(args) -> int:
 def cmd_connect(args) -> int:
     if args.repo:
         for line in remote.connect(args.repo, profile=args.profile, user=args.user, share=args.share,
-                                   machine=args.machine, cid=args.id, exporter=args.exporter):
+                                   machine=args.machine, cid=args.id, exporter=args.exporter,
+                                   configure=args.configure):
             print(line)
         return 0
     brain = project.load(args.root)
@@ -251,7 +252,10 @@ def build_parser() -> argparse.ArgumentParser:
     a = csub.add_parser("aiida", help="an AiiDA profile; results go to the Datasets page")
     a.add_argument("--profile", required=True, help="AiiDA profile name")
     a.add_argument("--user", required=True, help='your name, as shown on the Datasets page ("First Last")')
-    a.add_argument("--share", nargs="+", required=True, help="AiiDA groups to share")
+    a.add_argument("--share", nargs="+", default=[], help="AiiDA groups to share (optional: "
+                   "groups can be added later with `brain push-results --add-group`)")
+    a.add_argument("--configure", action="store_true", help="only save the connection (with --repo: "
+                   "push it and remember the brain on this machine); export no results now")
     a.add_argument("--machine", help="workstation name (default: the host name)")
     a.add_argument("--id", help="short name for the connection (default: aiida-<your name>)")
     a.add_argument("--exporter", help="your own export function, package.module:function "
