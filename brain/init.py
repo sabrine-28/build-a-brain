@@ -67,6 +67,8 @@ Obsidian, or build the site.
 brain status          # sources, connections, what is waiting
 brain update          # bring in changes from sources and connected databases
 brain sync            # share your changes and get everyone else's (git pull + push)
+brain history         # list local update/sync checkpoints
+brain undo --dry-run  # preview restoring the state before the last update/sync
 brain site --serve    # build the site and open it at http://localhost:8080
 ```
 

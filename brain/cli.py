@@ -7,6 +7,8 @@
   brain connect aiida ...        connect an AiiDA profile (results on the Datasets page)
   brain push-results             refresh and push your AiiDA results, without a clone
   brain sync                     share your changes and get everyone else's
+  brain history                  list local update/sync checkpoints
+  brain undo [--dry-run]          restore the state before the latest action
   brain site [--serve]           build the website
   brain config [<key> <value>]   your settings: GitLab address and group for new brains
   brain runner                   give this brain a GitLab runner, step by step (publishing)
@@ -19,7 +21,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from brain import build, connections, gitsync, project, remote, runner, settings, site, sources
+from brain import build, connections, gitsync, history, project, remote, runner, settings, site, sources
 from brain.init import init
 from brain.project import BrainError
 
@@ -40,6 +42,12 @@ def cmd_add(args) -> int:
 
 
 def cmd_update(args) -> int:
+    if args.dry_run:
+        return _update(args)
+    return history.run(project.load(args.root), "update", lambda record: _update(args))
+
+
+def _update(args) -> int:
     brain = project.load(args.root)
     ids = args.ids or [s["id"] for s in brain.sources()] + [c["id"] for c in brain.connections()]
     if not ids:
@@ -92,8 +100,24 @@ def cmd_push_results(args) -> int:
 
 
 def cmd_sync(args) -> int:
-    for line in gitsync.sync(project.load(args.root), args.message):
+    brain = project.load(args.root)
+    def perform(record):
+        def committed(commit):
+            record["sync_commit"] = commit
+            history._save(brain, record)
+        return gitsync.sync(brain, args.message, on_commit=committed)
+    for line in history.run(brain, "sync", perform):
         print(line)
+    return 0
+
+
+def cmd_history(args) -> int:
+    print("\n".join(history.list_history(history.load(args.root))))
+    return 0
+
+
+def cmd_undo(args) -> int:
+    print("\n".join(history.undo(history.load(args.root), dry_run=args.dry_run, shared=args.shared)))
     return 0
 
 
@@ -248,6 +272,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("sync", help="share your changes and get everyone else's (git pull + push)")
     p.add_argument("-m", "--message", help="commit message")
     p.set_defaults(func=cmd_sync)
+
+    sub.add_parser("history", help="list local update/sync checkpoints").set_defaults(func=cmd_history)
+    p = sub.add_parser("undo", help="restore the state before the latest update/sync")
+    p.add_argument("--dry-run", action="store_true", help="preview without restoring files or Git state")
+    p.add_argument("--shared", action="store_true", help="create a corrective commit for the last sync's own commit; does not push")
+    p.set_defaults(func=cmd_undo)
 
     p = sub.add_parser("site", help="build the website into public/ (needs Node 22)")
     p.add_argument("--serve", action="store_true", help="serve it at http://localhost:PORT")

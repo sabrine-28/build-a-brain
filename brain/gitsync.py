@@ -19,7 +19,7 @@ from brain.project import Brain, BrainError, git
 MARKER = "<<<<<<< "
 
 
-def sync(brain: Brain, message: str | None = None) -> list[str]:
+def sync(brain: Brain, message: str | None = None, *, on_commit=None) -> list[str]:
     root, out = brain.root, []
     if git(root, "rev-parse", "--git-dir").returncode != 0:
         raise BrainError(f"{root} is not a git repository")
@@ -44,6 +44,8 @@ def sync(brain: Brain, message: str | None = None) -> list[str]:
         msg = message or f"brain sync: {who}, {dt.datetime.now():%Y-%m-%d %H:%M}"
         changed = git(root, "diff", "--cached", "--name-only").stdout.split("\n")
         git(root, "commit", "--quiet", "-m", msg, check=True)
+        if on_commit:
+            on_commit(git(root, "rev-parse", "HEAD", check=True).stdout.strip())
         out.append(f"committed {len([c for c in changed if c])} changed files")
 
     has_upstream = git(root, "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0
