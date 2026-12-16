@@ -249,3 +249,33 @@ def test_runner_works_out_or_takes_the_site_address(tmp_path, capsys):
     main(root + ["runner", "--site", "https://brain.example.org/"])
     assert "Site address: https://brain.example.org/" in capsys.readouterr().out
     assert project.load(tmp_path / "b").config["base_url"] == "brain.example.org"
+
+
+def test_build_a_head_node_brain_from_a_recipe(tmp_path, wiki, app_repo):
+    recipe = {
+        "name": "b", "title": "My brain",
+        "head_nodes": [{"name": "workflows", "description": "how we work"},
+                       {"name": "software", "description": "codes we use"}],
+        "sources": [{"url": str(wiki), "id": "proj-wiki", "place": {"Guides/": "nodes/workflows/guides"}},
+                    {"url": str(app_repo), "path": "docs", "node": "software", "mirror": True}],
+    }
+    build.build(recipe, tmp_path, push=False)
+    root, v = tmp_path / "b", tmp_path / "b" / "vault"
+    b = project.load(root)
+    assert [n["name"] for n in b.config["head_nodes"]] == ["workflows", "software"]
+    assert (v / "nodes" / "workflows" / "guides" / "Getting-started.md").is_file()   # place rule
+    assert (v / "inbox" / "proj" / "Software.md").is_file()                          # no rule: inbox
+    assert (v / "nodes" / "software" / "my-tool" / "usage.md").is_file()             # node
+    tool = next(s for s in b.sources() if s["url"] == str(app_repo))
+    assert tool["node"] == "software" and tool["mirror"] is True
+    assert b.source("proj-wiki")["place"] == {"Guides/": "nodes/workflows/guides"}
+    assert (v / "contents" / "index.md").is_file() and (v / "database" / "index.md").is_file()
+    assert (root / "AGENTS.md").is_file()
+    assert "Pages to place" in (root / "knowledge" / "tasks.md").read_text()
+    assert project.git(root, "status", "--porcelain").stdout.strip() == ""   # all committed
+
+
+def test_recipe_node_must_be_a_head_node(tmp_path, wiki):
+    with pytest.raises(BrainError, match="not one of the recipe's head_nodes"):
+        build.build({"name": "b", "head_nodes": ["software: codes"],
+                     "sources": [{"url": str(wiki), "node": "materials"}]}, tmp_path, push=False)

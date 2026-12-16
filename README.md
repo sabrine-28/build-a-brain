@@ -285,6 +285,11 @@ brain build my-brain \
 | `--group` | `gitlab_group:` | Another account or group than your setting |
 | `--no-push` | | Build on your computer only |
 | | `exclude:` (per source) | Pages (`Sandbox`), folders (`Drafts/`) or patterns (`Notes/*`) not to import, now or in later updates |
+| `--head-node "name: description"` | `head_nodes:` | The brain's sections, `vault/nodes/<name>/` (asked for if none are given) |
+| | `paths:` | Folder names: `contents`, `database` (these are the defaults) |
+| | `node:` (per source) | The section all its pages go in (`vault/nodes/<node>/<folder>/`) |
+| | `place:` (per source) | Source folder or page -> where it goes, e.g. `"FePt/": nodes/materials/FePt`; pages without a rule or `node` wait in `inbox/` |
+| | `mirror: true` (per source) | Always follow the source: edits here are overwritten, pages deleted there are removed |
 | | `search_suggestions:` | Words offered under the search box on the home page |
 
 The command line wins for name, title, site and group; sources and connections from both

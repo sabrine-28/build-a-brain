@@ -47,11 +47,12 @@ EXAMPLE = """\
 
 name: materials-brain                  # repository name, and the local folder
 title: Materials brain                 # shown on the site
-head_nodes:                            # top-level sections; an AI assistant places pages by these
-  - name: materials
+head_nodes:                            # the brain's sections (vault/nodes/<name>/); the description
+  - name: materials                    #   tells an AI assistant what belongs there
     description: Materials we study, one folder each, with their results
   - name: software
     description: Codes we use, how to install them, and links to how they are used
+# paths: {contents: contents, database: database}   # folder names (these are the defaults)
 # site: https://my-group.pages.gitlab.example.com/materials-brain   # publish with GitLab Pages
 # gitlab_group: my-group               # default: `group` in your settings (`brain config`)
 
@@ -59,6 +60,13 @@ sources:                               # wikis, repositories, folders or single 
   - url: https://gitlab.example.com/my-group/my-project.wiki.git
     label: My project wiki
     exclude: [Sandbox, Drafts/]        # pages and folders (Folder/) not to import
+    place:                             # wiki folder -> where it goes (pages without a rule
+      "Materials/": nodes/materials    #   wait in vault/inbox/ to be placed)
+      "Installation/": nodes/software
+  - url: https://github.com/me/my-tool.git
+    path: docs                         # only the repository's docs/ folder
+    node: software                     # all of it into one section
+    mirror: true                       # nobody edits it here: always follow the source
   - url: ../literature                 # .md pages; PDFs and images as attachments
     folder: literature
 
@@ -124,6 +132,7 @@ def resolve(recipe: dict, base: Path) -> dict:
         raise BrainError("the brain needs a name (letters, digits, . _ -): "
                          "`brain build <name>` or `name:` in the recipe")
     entries, ids, folders = [], set(), set()
+    names = {structure.parse_node(n)["name"] for n in recipe.get("head_nodes") or []}
     for kind, items in (("source", recipe.get("sources") or []),
                         ("application", recipe.get("applications") or [])):
         for item in items:
@@ -132,6 +141,11 @@ def resolve(recipe: dict, base: Path) -> dict:
                 raise BrainError(f"a {kind} in the recipe has no url")
             item["url"] = _local_or_url(str(item["url"]), base)
             default = sources.default_folder(item["url"])
+            if item.get("node"):
+                if item["node"] not in names:
+                    raise BrainError(f"{item['url']}: node `{item['node']}` is not one of the recipe's "
+                                     f"head_nodes ({', '.join(sorted(names)) or 'none'})")
+                item.setdefault("folder", f"nodes/{item['node']}/{default}")
             if kind == "application":
                 item.setdefault("label", default)
                 item.setdefault("folder", f"inbox/{default}" if recipe.get("head_nodes")
@@ -208,12 +222,23 @@ def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = 
         if recipe.get("site"):
             brain.config["base_url"] = re.sub(r"^https?://", "", str(recipe["site"])).rstrip("/")
             brain.save_config()
+        if recipe.get("paths"):
+            structure.set_paths(brain, **{k: v for k, v in recipe["paths"].items() if k in ("contents", "database")})
+            brain.save_config()
+        if recipe.get("head_nodes"):
+            # Head nodes first, so sources can go straight into theirs (`node:`).
+            out += structure.configure(brain, recipe["head_nodes"])
+            brain = project.load(folder)
         for s in recipe["sources"]:
             out.append(sources.add(brain, s["url"], sid=s["id"], folder=s["folder"], label=s.get("label"),
                                    branch=s.get("branch"), wiki_urls=s.get("wiki_urls"), path=s.get("path"),
                                    docs_first=s.get("docs_first", s["folder"].startswith("applications/")),
-                                   exclude=s.get("exclude"), link=False))
+                                   exclude=s.get("exclude"), link=False, node=s.get("node"),
+                                   mirror=bool(s.get("mirror"))))
             brain = project.load(folder)
+            if s.get("place"):
+                brain.source(s["id"])["place"] = dict(s["place"])
+                brain.save_config()
         for c in recipe["connections"]:
             out.append(connections.connect_aiida(brain, profile=c["profile"], user=c["user"], share=c["share"],
                                                  machine=c.get("machine") or socket.gethostname(),
@@ -224,11 +249,12 @@ def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = 
                 out.append(connections.refresh(brain, conn, collect=collect))
             except BrainError as exc:
                 out.append(f"NOTE    {exc}")
-        _write_home(brain)
         if recipe.get("head_nodes"):
-            out += structure.configure(brain, recipe["head_nodes"])
+            # place rules, attachments beside their pages, the contents list, related pages
+            out += structure.refresh(project.load(folder))
             brain = project.load(folder)
-            out += structure.refresh(brain)
+        else:
+            _write_home(brain)
         if recipe.get("site"):
             out.append(_write_ci(brain, settings.load().get("runner_tag")))
     except BaseException:
