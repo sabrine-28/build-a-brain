@@ -36,7 +36,7 @@ import yaml
 from brain import moves
 from brain.project import Brain, BrainError, git
 from brain.links import find_targets, wiki_path
-from brain.pages import read_tree, split_front_matter, title_for
+from brain.pages import read_tree, split_front_matter, title_for, unedited
 
 TOC_RE = re.compile(r"^[ \t]*\[\[_TOC_\]\][ \t]*\r?\n?", re.MULTILINE)
 FOLDER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*")
@@ -325,6 +325,9 @@ def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = 
     path "." imports the whole repository. With link, the new folder is linked from its
     parent folder's page, or from the home page for a top-level folder."""
     sid = sid or default_id(url)
+    if not folder and brain.config.get("head_nodes"):
+        # A brain with head nodes: new pages wait in the inbox to be placed in them.
+        folder, link = f"inbox/{default_folder(url)}", False
     folder = folder or default_folder(url)
     if brain.source(sid):
         raise BrainError(f"a source with id `{sid}` is already in the brain; "
@@ -375,6 +378,9 @@ def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = 
     brain.save_lock()
     note = f"; {len(plan.broken)} links in the source point nowhere" if plan.broken else ""
     linked = link_from_parent(brain, folder, source["label"]) if link else None
+    if folder.startswith("inbox/"):
+        note += ("; its pages wait in the inbox: ask your AI assistant to update the brain "
+                 "(AGENTS.md), or place them with `brain move`")
     return summary + note + (f"; linked from {linked}" if linked else "")
 
 
@@ -507,7 +513,7 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         path = brain.vault / rel
         if not path.exists():
             report.skipped_removed.append(rel)
-        elif sha(path.read_bytes()) != record["sha"]:
+        elif not unedited(path.read_bytes(), record["sha"]):
             report.kept_edited.append(rel)
         else:
             writes[rel] = (_remapped(data, planned, remap), planned)

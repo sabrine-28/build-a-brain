@@ -70,6 +70,10 @@ CONFIG_HEADER = """\
 #
 # title        name of the brain (site title)
 # base_url     where the site is published, without https:// (blank: local only)
+# head_nodes   the brain's top-level sections, vault/nodes/<name>/ (`brain build --configure`)
+#   name, title (tab name; default from the name), description (what belongs there: an
+#   AI assistant following AGENTS.md uses it to place pages)
+# task_limit   how many tasks of each kind `brain update` lists (default 30)
 # sources      wikis and repositories pages were imported from (`brain add`)
 #   id, url, folder (vault folder the pages went into), label, wiki_urls (links
 #   starting with these are rewritten to the imported copy), exclude (pages "Page",
