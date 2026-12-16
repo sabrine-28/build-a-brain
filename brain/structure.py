@@ -109,6 +109,10 @@ def configure(brain: Brain, new: list) -> list[str]:
     if not guide.exists():
         _write(guide, GUIDE_PAGE)
         out.append("guide written: vault/guide/index.md")
+    # The folder holding the head nodes is shown on the site as "Brain", not "nodes".
+    brain_page = brain.vault / NODES / "index.md"
+    if not brain_page.exists():
+        _write(brain_page, BRAIN_PAGE)
     keep = brain.vault / SOURCES / ".gitkeep"
     if not keep.exists():
         _write(keep, "")
@@ -186,7 +190,7 @@ def is_structural(path: str, front: dict) -> bool:
     """Pages that organise rather than say something: home, guide, Database, head node
     index pages, navigation pages. They get no related pages and are not suggested."""
     top = path.split("/", 1)[0]
-    return (path == "index.md" or top in (GUIDE, DATABASE)
+    return (path in ("index.md", f"{NODES}/index.md") or top in (GUIDE, DATABASE)
             or re.fullmatch(rf"{NODES}/[^/]+/index\.md", path) is not None
             or front.get("knowledge_role") == "navigation")
 
@@ -226,6 +230,14 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
         new = set_block(text, "pages", _node_listing(n, in_node[n["name"]], titles, index, vectors, content))
         if new != text:
             writes[path] = new
+
+    sections = "\n".join(f"- {_link(n['title'], node_dir(n['name']) + '/index.md')}"
+                         + (f": {n['description']}" if n["description"] else "") for n in nodes)
+    brain_path = f"{NODES}/index.md"
+    if brain_path in texts:
+        new = set_block(texts[brain_path], "sections", sections)
+        if new != texts[brain_path]:
+            writes[brain_path] = new
 
     guide_path = f"{GUIDE}/index.md"
     if guide_path in texts:
@@ -273,7 +285,7 @@ def _node_listing(n, pages, titles, index, vectors, content) -> str:
 
 
 def _directory(brain, nodes, in_node, content, titles) -> str:
-    lines = ["## Head nodes", ""]
+    lines = ["## Brain", ""]
     for n in nodes:
         count = len(in_node[n["name"]])
         desc = f": {n['description']}" if n["description"] else ""
@@ -283,9 +295,8 @@ def _directory(brain, nodes, in_node, content, titles) -> str:
                   "databases this brain is connected to"]
     loose = [p for p in content if not p.startswith(NODES + "/")]
     if loose:
-        lines += ["", "## Not yet in a head node", "",
-                  f"{len(loose)} pages are outside the head nodes; placing them is a task for an AI "
-                  "assistant (AGENTS.md) or a person (`brain move`)."]
+        lines += ["", "## Not yet placed", "",
+                  f"{len(loose)} pages are not yet in one of the sections above."]
     return "\n".join(lines)
 
 
@@ -373,12 +384,20 @@ def _tasks_page(tasks: dict[str, list[str]]) -> str:
 
 GUIDE_PAGE = """\
 ---
-title: Guide
+title: Contents
 knowledge_role: navigation
 ---
 
-A directory of the brain: its head nodes, what each holds, and the Database. The list
-below is written by `brain update`; text you write above it stays.
+What is in the brain: its sections, what each holds, and the Database.
+"""
+
+BRAIN_PAGE = """\
+---
+title: Brain
+knowledge_role: navigation
+---
+
+The brain's sections.
 """
 
 AGENTS = """\
