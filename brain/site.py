@@ -117,6 +117,12 @@ def prepare(brain: Brain, src: Path) -> Path:
 
     labels = {s["folder"]: s.get("label") or s["folder"] for s in brain.sources()}
     rank = {name: i for i, name in enumerate(_top_folders(brain))}
+    from brain import structure
+    nodes = structure.head_nodes(brain)
+    if nodes:
+        # The home graph groups pages by head node, in brain.yml's order, named by title.
+        labels = {structure.node_dir(n["name"]): n["title"] for n in nodes}
+        rank = {structure.node_dir(n["name"]): i for i, n in enumerate(nodes)}
     (dest / "kb-explorer.json").write_text(json.dumps({"rank": rank, "labels": labels}, indent=1),
                                            encoding="utf-8")
     return dest
@@ -132,9 +138,11 @@ def tabs_for(brain: Brain) -> list[dict]:
     if nodes:
         tabs[0]["match"] += [f"{structure.NODES}/", f"{structure.INBOX}/"]
         if (brain.vault / structure.GUIDE / "index.md").exists():
-            tabs.append({"label": "Guide", "slug": "guide/index", "match": ["guide/"]})
+            tabs.append({"label": structure.page_title(brain, f"{structure.GUIDE}/index.md", "Guide"),
+                         "slug": "guide/index", "match": ["guide/"]})
         if (brain.vault / "datasets" / "index.md").exists():
-            tabs.append({"label": structure._db_title(brain), "slug": "datasets/index", "match": ["datasets/"]})
+            tabs.append({"label": structure.page_title(brain, f"{structure.DATABASE}/index.md", "Database"),
+                         "slug": "datasets/index", "match": ["datasets/"]})
         return tabs
     labels = {s["folder"]: s.get("label") or s["folder"] for s in brain.sources()}
     folders = _top_folders(brain)

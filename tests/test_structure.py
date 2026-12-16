@@ -129,6 +129,20 @@ def test_site_has_one_brain_tab_for_all_head_nodes(brain_dir, wiki):
     tabs = site.tabs_for(b)
     assert [t["label"] for t in tabs] == ["Brain", "Guide", "Datasets"]
     assert "nodes/" in tabs[0]["match"]
+    # the tabs take their pages' titles
+    guide = brain_dir / "vault" / "guide" / "index.md"
+    guide.write_text(guide.read_text().replace("title: Guide", "title: Knowledge base"))
+    assert site.tabs_for(project.load(brain_dir))[1]["label"] == "Knowledge base"
+
+
+def test_home_graph_groups_by_head_node(brain_dir, wiki):
+    import json
+    b = configured(brain_dir, wiki)
+    dest = site.prepare(b, site.template())
+    cfg = json.loads((dest / "kb-explorer.json").read_text())
+    assert cfg["labels"] == {"nodes/materials": "Materials", "nodes/software": "Software",
+                             "nodes/workflows": "Workflows"}
+    assert cfg["rank"]["nodes/software"] == 1
 
 
 def test_relevance_scores_shared_words():

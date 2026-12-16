@@ -289,10 +289,15 @@ def _directory(brain, nodes, in_node, content, titles) -> str:
     return "\n".join(lines)
 
 
-def _db_title(brain: Brain) -> str:
-    page = brain.vault / DATABASE / "index.md"
+def page_title(brain: Brain, rel: str, default: str) -> str:
+    """A page's title (its front matter), e.g. for the tab that opens it."""
+    page = brain.vault / rel
     front, _ = split_front_matter(page.read_text(encoding="utf-8")) if page.exists() else ({}, "")
-    return str(front.get("title") or "Database")
+    return str(front.get("title") or default)
+
+
+def _db_title(brain: Brain) -> str:
+    return page_title(brain, f"{DATABASE}/index.md", "Database")
 
 
 def _person_only_sources(brain: Brain) -> set[str]:
