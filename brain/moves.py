@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from brain.links import find_targets, is_external, split_anchor
-from brain.pages import split_front_matter
+from brain.pages import content_sha, split_front_matter, unedited
 from brain.project import Brain, BrainError
 
 INBOX = "inbox"
@@ -254,8 +254,11 @@ def _move_records(brain: Brain, mapping, records, before) -> None:
     for page, raw in before.items():
         if page in records:
             _sid, record = records[page]
-            if sha(raw) == record.get("sha"):
-                record["sha"] = sha((brain.vault / page).read_bytes())
+            if unedited(raw, record.get("sha", "")):
+                # Remember the source's version, so the next update doesn't take the
+                # rewritten links for a change in the source.
+                record.setdefault("src", record["sha"])
+                record["sha"] = content_sha((brain.vault / page).read_bytes())
 
 
 def _move_relationships(brain: Brain, mapping: dict[str, str]) -> str:

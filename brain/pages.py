@@ -2,12 +2,65 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 import subprocess
 from pathlib import Path
 
 import yaml
 
 HOME = "home"  # a GitLab wiki's front page
+
+# Sections that `brain update` (or a brain's own scripts) writes into pages and rewrites
+# every time: page lists, related pages, knowledge connections. They are not the page's
+# content, so they never make an imported page count as "edited in the brain".
+GENERATED_RE = re.compile(
+    r"\n*<!-- brain:(?P<name>[\w-]+) start -->.*?<!-- brain:(?P=name) end -->\n?"
+    r"|\n*<!-- knowledge-connections:start -->.*?<!-- knowledge-connections:end -->\n?",
+    re.S)
+
+
+def block(name: str, content: str) -> str:
+    return f"<!-- brain:{name} start -->\n{content.rstrip()}\n<!-- brain:{name} end -->"
+
+
+def set_block(text: str, name: str, content: str | None, *, after: str | None = None) -> str:
+    """Put a generated section in a page (replacing the one already there), at the end
+    unless `after` (a heading line) is found; None or "" removes it."""
+    pattern = re.compile(rf"\n*<!-- brain:{re.escape(name)} start -->.*?<!-- brain:{re.escape(name)} end -->\n?", re.S)
+    new = block(name, content) if content else ""
+    if pattern.search(text):
+        return pattern.sub(("\n\n" + new + "\n") if new else "\n", text, count=1)
+    if not new:
+        return text
+    if after and after in text:
+        i = text.index(after) + len(after)
+        return text[:i] + "\n\n" + new + "\n" + text[i:]
+    return text.rstrip("\n") + "\n\n" + new + "\n"
+
+
+def strip_generated(data: bytes) -> bytes:
+    text = data.decode("utf-8", errors="replace")
+    stripped = GENERATED_RE.sub("\n", text)
+    if stripped == text:
+        return data
+    return (stripped.rstrip("\n") + "\n").encode("utf-8")
+
+
+def content_sha(data: bytes) -> str:
+    """The hash `brain update` records for what it wrote: generated sections left out."""
+    return hashlib.sha256(strip_generated(data)).hexdigest()
+
+
+def unedited(data: bytes, recorded: str) -> bool:
+    """Whether a page is still what `brain update` last wrote (hash `recorded`), apart
+    from generated sections. Writing a section can change the page's trailing blank
+    lines, so those are allowed to differ."""
+    if hashlib.sha256(data).hexdigest() == recorded:
+        return True
+    core = strip_generated(data).decode("utf-8", errors="replace").rstrip("\n")
+    return any(hashlib.sha256((core + tail).encode("utf-8")).hexdigest() == recorded
+               for tail in ("\n", "", "\n\n"))
 
 
 def title_for(key: str, label: str = "Home") -> str:

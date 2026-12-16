@@ -35,7 +35,7 @@ from pathlib import Path
 
 import yaml
 
-from brain import connections, gitsync, project, settings, sources
+from brain import connections, gitsync, project, settings, sources, structure
 from brain.init import init
 from brain.project import BrainError, git
 
@@ -47,6 +47,11 @@ EXAMPLE = """\
 
 name: materials-brain                  # repository name, and the local folder
 title: Materials brain                 # shown on the site
+head_nodes:                            # top-level sections; an AI assistant places pages by these
+  - name: materials
+    description: Materials we study, one folder each, with their results
+  - name: software
+    description: Codes we use, how to install them, and links to how they are used
 # site: https://my-group.pages.gitlab.example.com/materials-brain   # publish with GitLab Pages
 # gitlab_group: my-group               # default: `group` in your settings (`brain config`)
 
@@ -129,9 +134,12 @@ def resolve(recipe: dict, base: Path) -> dict:
             default = sources.default_folder(item["url"])
             if kind == "application":
                 item.setdefault("label", default)
-                item.setdefault("folder", f"applications/{default}")
-            item.setdefault("folder", default)
+                item.setdefault("folder", f"inbox/{default}" if recipe.get("head_nodes")
+                                else f"applications/{default}")
+            # With head nodes, imports wait in the inbox to be placed in them.
+            item.setdefault("folder", f"inbox/{default}" if recipe.get("head_nodes") else default)
             item["id"] = _unique(item.get("id") or sources.default_id(item["url"]), ids)
+            item["docs_first"] = kind == "application"
             if item["folder"] in folders:
                 raise BrainError(f"two sources go into vault/{item['folder']}/; give one a `folder:`")
             folders.add(item["folder"])
@@ -170,6 +178,9 @@ def describe(recipe: dict, folder: Path, remote: str | None) -> list[str]:
         out.append(f"  vault/{s['folder']}/  <- {s['url']}{extra}")
     for c in recipe["connections"]:
         out.append(f"  Datasets <- AiiDA profile {c['profile']} ({c['user']}), shares {', '.join(c['share'])}")
+    for item in recipe.get("head_nodes") or []:
+        n = structure.parse_node(item)
+        out.append(f"  head node vault/nodes/{n['name']}/  {n['description']}")
     return out
 
 
@@ -200,7 +211,7 @@ def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = 
         for s in recipe["sources"]:
             out.append(sources.add(brain, s["url"], sid=s["id"], folder=s["folder"], label=s.get("label"),
                                    branch=s.get("branch"), wiki_urls=s.get("wiki_urls"), path=s.get("path"),
-                                   docs_first=s["folder"].startswith("applications/"),
+                                   docs_first=s.get("docs_first", s["folder"].startswith("applications/")),
                                    exclude=s.get("exclude"), link=False))
             brain = project.load(folder)
         for c in recipe["connections"]:
@@ -214,6 +225,10 @@ def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = 
             except BrainError as exc:
                 out.append(f"NOTE    {exc}")
         _write_home(brain)
+        if recipe.get("head_nodes"):
+            out += structure.configure(brain, recipe["head_nodes"])
+            brain = project.load(folder)
+            out += structure.refresh(brain)
         if recipe.get("site"):
             out.append(_write_ci(brain, settings.load().get("runner_tag")))
     except BaseException:

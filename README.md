@@ -230,6 +230,8 @@ Where cron has no other way to sign in to GitLab, use the brain's SSH address
 | Bring in what changed in the sources | `brain update`, then `brain sync` |
 | Add another wiki, repository or folder | `brain add <url or folder> --label "..."` (add `--folder applications/<name>` to file it under Applications), then `brain sync`. The new folder is linked from its parent page, or from the home page |
 | Organise pages by topic | `brain move <page or folder> <folder or new path>`, then `brain sync`. Links, connections and the page's updates from its source follow it |
+| Give the brain head nodes (top-level sections) | `brain build --configure` (asks for them), then ask your AI assistant to update the brain. See "Head nodes" below |
+| Harvest a PDF, spreadsheet or slides | Drop it in `vault/sources/`, then `brain update`: it is listed under "Files to harvest" in `knowledge/tasks.md` for your AI assistant (or you) |
 | Get everyone else's changes | `brain sync` |
 | Join a brain someone else made | `git clone <its git URL>`, `cd` into it, `brain sync` from then on |
 | See what is waiting | `brain status` |
@@ -309,7 +311,8 @@ brain sync
 
 | Command | What it does |
 |---|---|
-| `brain build <recipe or name> ...` | Makes a new brain in a new repository in one step |
+| `brain build <recipe or name> ...` | Makes a new brain in a new repository in one step. `--head-node "name: description"` (repeatable, or `head_nodes:` in the recipe; asked for if none) organises it by head nodes |
+| `brain build --configure [--head-node "name: description"]...` | For an existing brain: adds head nodes (asks for them if none are given) and creates `vault/nodes/<name>/`, `vault/guide/`, `vault/sources/` and `AGENTS.md` with pointer files for Claude, Copilot and Gemini. Never removes a head node or overwrites a page |
 | `brain config [<key> <value>]` | Your settings: `gitlab`, `group`, `pages` (Pages domain), and an optional CI `runner_tag` |
 | `brain init <folder>` | Creates an empty brain: `brain.yml`, `vault/` with a home page and a Datasets page, Obsidian settings, a first commit |
 | `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it, `--exclude` for pages not to import) and links it from its parent folder's page or the home page (`--no-link` skips that). Changes no existing page except adding that link |
@@ -351,6 +354,50 @@ A page new in the source is placed, in this order:
    moved to one place, it goes there too;
 3. in its usual place, while the source's own vault folder still holds its pages;
 4. otherwise in `inbox/`, listed by `brain update`, to place with `brain move`.
+
+### Head nodes
+
+A brain can be organised by head nodes: its top-level sections, set in `brain.yml` with a
+description of what belongs in each.
+
+```yaml
+head_nodes:
+  - name: materials
+    description: Materials we study, one folder each, with their results
+  - name: software
+    description: Installation of the codes we use, with links to how they are used
+```
+
+```
+vault/
+  index.md          home page
+  nodes/<name>/     one folder per head node; a tab each on the site
+  guide/            a directory of the brain (its list is written by brain update)
+  datasets/         the Database page
+  sources/          files to harvest (PDF, Excel, slides): not pages; each gets a note
+  inbox/            pages not yet placed (new imports land here)
+AGENTS.md           instructions for any AI assistant (CLAUDE.md etc. only point to it)
+knowledge/tasks.md  what needs judgement, written by brain update (not committed)
+```
+
+With head nodes, `brain update` also:
+
+- writes the guide's directory of head nodes, and each head node's page list with
+  "Related pages elsewhere";
+- adds a **Related** list to each page: pages that share its words (TF-IDF, computed
+  locally; no AI model). These are suggestions and are rewritten on every update;
+- writes `knowledge/tasks.md`: pages outside the head nodes (with the best-fitting head
+  node), files in `sources/` without a note, and new head nodes with no pages yet.
+
+Placing pages, harvesting files and filling new head nodes need judgement: ask any AI
+assistant that reads `AGENTS.md` to update the brain (it runs `brain update`, works
+through the tasks with `brain move`, and runs `brain update` again), or do them by hand.
+Adding a head node later (`brain build --configure --head-node ...`) lists it as a task,
+with the pages that may belong there.
+
+Sections between `<!-- brain:... start -->` and `<!-- brain:... end -->` (and Seabrain-style
+`knowledge-connections` sections) are generated: they never make an imported page count as
+edited, so it keeps being refreshed from its source.
 
 ### What an import changes
 

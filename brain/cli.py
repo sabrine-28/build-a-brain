@@ -1,6 +1,7 @@
 """brain: build and share a team's knowledge brain from wikis, repositories and databases.
 
   brain build <recipe|name> ...  make a new brain in a new GitLab repository, in one step
+  brain build --configure        add head nodes to an existing brain (nodes/, guide/, AGENTS.md)
   brain init <folder>            create a new, empty brain (here only)
   brain add <url|folder>         import a wiki or repository into a new vault folder
   brain update [<id>...]         bring in changes from sources and connected databases
@@ -23,7 +24,7 @@ import sys
 from pathlib import Path
 
 from brain import (build, connections, gitsync, history, moves, project, remote, runner, settings,
-                   site, sources)
+                   site, sources, structure)
 from brain.init import init
 from brain.project import BrainError
 
@@ -52,7 +53,7 @@ def cmd_update(args) -> int:
 def _update(args) -> int:
     brain = project.load(args.root)
     ids = args.ids or [s["id"] for s in brain.sources()] + [c["id"] for c in brain.connections()]
-    if not ids:
+    if not ids and not structure.head_nodes(brain):
         print("Nothing to update: no sources (`brain add`) or connections (`brain connect`).")
         return 0
     failed = 0
@@ -71,6 +72,9 @@ def _update(args) -> int:
         except BrainError as exc:
             failed += 1
             print(f"ERROR   {exc}")
+    if not args.new_only:
+        for line in structure.refresh(project.load(args.root), dry_run=args.dry_run):
+            print(line)
     return 1 if failed else 0
 
 
@@ -140,14 +144,46 @@ def cmd_build(args) -> int:
     if args.example:
         print(build.EXAMPLE, end="")
         return 0
+    if args.configure:
+        brain = project.load(args.root or (Path(args.target) if args.target else None))
+        nodes = list(args.head_node or [])
+        if not nodes and sys.stdin.isatty():
+            nodes = ask_head_nodes(structure.head_nodes(brain))
+        for line in structure.configure(brain, nodes):
+            print(line)
+        return 0
     recipe, base = build.load_recipe(args.target)
     recipe = build.merge(recipe, name=args.name, title=args.title, site=args.site, group=args.group,
                          repos=args.repo or [], applications=args.application or [],
                          files=args.source or [], databases=args.database or [], user=args.user,
                          share=args.share, machine=args.machine)
+    recipe["head_nodes"] = list(recipe.get("head_nodes") or []) + list(args.head_node or [])
+    if not recipe["head_nodes"] and not args.dry_run and sys.stdin.isatty():
+        recipe["head_nodes"] = ask_head_nodes([])
     for line in build.build(recipe, base, folder=args.dir, push=not args.no_push, dry_run=args.dry_run):
         print(line)
     return 0
+
+
+def ask_head_nodes(existing: list[dict]) -> list[str]:
+    """Ask for head nodes, one per line, "name: what belongs there"; blank to finish."""
+    if existing:
+        print("Head nodes now:")
+        for n in existing:
+            print(f"  {n['name']}: {n['description']}")
+    print("Head nodes are the brain's top-level sections (e.g. materials, software). Give one\n"
+          "per line as `name: what belongs there` (an AI assistant uses the description to\n"
+          "place pages). An existing name updates its description. Blank line to finish.")
+    out = []
+    while True:
+        try:
+            line = input("head node> ").strip()
+        except EOFError:
+            break
+        if not line:
+            break
+        out.append(line)
+    return out
 
 
 def cmd_site(args) -> int:
@@ -227,6 +263,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-push", action="store_true", help="build it here only; no GitLab repository")
     p.add_argument("--dry-run", action="store_true", help="show what would be built")
     p.add_argument("--example", action="store_true", help="print an example recipe")
+    p.add_argument("--head-node", action="append", metavar='"NAME: DESCRIPTION"',
+                   help="a top-level section of the brain and what belongs there (repeatable); "
+                        "asked for if none are given")
+    p.add_argument("--configure", action="store_true",
+                   help="for an existing brain (here, or the folder given): add head nodes and "
+                        "create nodes/, guide/, sources/ and AGENTS.md")
     p.set_defaults(func=cmd_build)
 
     p = sub.add_parser("init", help="create a new, empty brain (here only)")
