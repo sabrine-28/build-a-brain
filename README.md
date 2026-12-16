@@ -371,7 +371,7 @@ head_nodes:
 ```
 vault/
   index.md          home page
-  nodes/<name>/     one folder per head node; a tab each on the site
+  nodes/<name>/     one folder per head node: all part of the one brain (the Brain tab)
   guide/            a directory of the brain (its list is written by brain update)
   datasets/         the Database page
   sources/          files to harvest (PDF, Excel, slides): not pages; each gets a note

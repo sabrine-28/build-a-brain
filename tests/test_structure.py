@@ -124,10 +124,11 @@ def test_add_goes_to_inbox_in_a_head_node_brain(brain_dir, wiki, tmp_path):
     assert (brain_dir / "vault" / "inbox" / "notes" / "A.md").is_file()
 
 
-def test_site_tabs_are_the_head_nodes(brain_dir, wiki):
+def test_site_has_one_brain_tab_for_all_head_nodes(brain_dir, wiki):
     b = configured(brain_dir, wiki)
-    labels = [t["label"] for t in site.tabs_for(b)]
-    assert labels == ["Brain", "Materials", "Software", "Workflows", "Guide", "Datasets"]
+    tabs = site.tabs_for(b)
+    assert [t["label"] for t in tabs] == ["Brain", "Guide", "Datasets"]
+    assert "nodes/" in tabs[0]["match"]
 
 
 def test_relevance_scores_shared_words():
