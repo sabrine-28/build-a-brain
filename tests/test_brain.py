@@ -61,7 +61,7 @@ def test_init_creates_a_committed_brain(brain_dir):
     b = project.load(brain_dir)
     assert b.title == "Test brain"
     assert (brain_dir / "vault" / "index.md").is_file()
-    assert (brain_dir / "vault" / "datasets" / "index.md").is_file()
+    assert (brain_dir / "vault" / "database" / "index.md").is_file()
     assert json.loads((brain_dir / "vault" / ".obsidian" / "app.json").read_text())["newLinkFormat"] == "absolute"
     assert project.git(brain_dir, "status", "--porcelain").stdout == ""
     with pytest.raises(BrainError, match="already a brain"):
@@ -215,7 +215,7 @@ def test_connect_and_refresh_aiida(brain_dir, tmp_path):
 
     out = connections.refresh(project.load(brain_dir), conn, collect=fake_collect)
     assert "1 processes" in out
-    folder = brain_dir / "vault" / "datasets" / "aiida"
+    folder = brain_dir / "vault" / "database" / "aiida"
     assert not (folder / "index.json").exists()   # brain site writes the list
     assert "| 1 | relax |  |  | finished |  |" in (folder / "ada-lovelace.md").read_text()
 
@@ -290,7 +290,7 @@ def test_site_prepare_sets_title_and_tabs(brain_dir, wiki):
     assert 'markdownLinkResolution: "shortest"' in config
     layout = (dest / "quartz.layout.ts").read_text(encoding="utf-8")
     assert '{ label: "Team wiki", slug: "team-wiki/index", match: ["team-wiki/"] }' in layout
-    assert '{ label: "Datasets", slug: "datasets/index"' in layout
+    assert '{ label: "Database", slug: "database/index"' in layout
     assert "my-wiki/index" not in layout
     assert json.loads((dest / "kb-explorer.json").read_text())["labels"] == {"team-wiki": "Team wiki"}
     assert not (dest / "docs").exists()
@@ -337,7 +337,7 @@ def test_add_links_the_new_folder(brain_dir, tmp_path):
     msg = sources.add(project.load(brain_dir), notes("wiki"), folder="team-wiki", label="Team wiki")
     assert "linked from vault/index.md" in msg
     home = (v / "index.md").read_text()
-    assert home.index("| [Team wiki](team-wiki/index.md) |") < home.index("| [Datasets](datasets/index.md) |")
+    assert home.index("| [Team wiki](team-wiki/index.md) |") < home.index("| [Database](database/index.md) |")
     # Nested, parent page missing: it is created with a title, then the line added.
     sources.add(project.load(brain_dir), notes("tool"), folder="applications/tool", label="Tool")
     apps = (v / "applications" / "index.md").read_text()

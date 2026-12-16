@@ -175,6 +175,14 @@ def move(brain: Brain, src: str, dest: str, *, dry_run: bool = False) -> list[st
         head = f"{len(mapping)} files ({pages} pages) -> vault/{_common(mapping)}/"
     if dry_run:
         return [head + " (dry run, nothing moved)"]
+    return [head] + apply_moves(brain, mapping)
+
+
+def apply_moves(brain: Brain, mapping: dict[str, str]) -> list[str]:
+    """Move files (old -> new vault paths) and make everything follow: links in every
+    page, records in brain.lock, redirects, knowledge/relationships.json."""
+    if not mapping:
+        return []
     files_before = _files(brain)
     records = _records_by_path(brain)
     before = {}  # page -> its bytes before links were rewritten
@@ -210,7 +218,7 @@ def move(brain: Brain, src: str, dest: str, *, dry_run: bool = False) -> list[st
             redirects.pop(n, None)
     brain.save_lock()
     rel_note = _move_relationships(brain, mapping)
-    out = [head]
+    out = []
     others = [p for p in rewritten if p not in reverse]
     if others:
         out.append(f"  links rewritten in {len(others)} other pages")
@@ -326,6 +334,41 @@ def _matches(pattern: str, origin: str) -> bool:
     return fnmatch.fnmatchcase(name, p) or fnmatch.fnmatchcase(path, p)
 
 
+def _source_folder_name(source: dict) -> str:
+    """The folder a source's pages go in, inside its head node: its own folder's name."""
+    return posixpath.basename(str(source["folder"]).rstrip("/")) or source["id"]
+
+
+def config_moves(brain: Brain) -> dict[str, str]:
+    """Imported pages and files not yet in a head node that brain.yml says where to put:
+    a `place` rule matching where they came from, else the source's `node`. old -> new."""
+    mapping: dict[str, str] = {}
+    taken = _files(brain)
+    for source in brain.sources():
+        rules, node = source.get("place") or {}, source.get("node")
+        if not rules and not node:
+            continue
+        folder = str(source["folder"]).rstrip("/")
+        state = (brain.lock.get("sources") or {}).get(source["id"]) or {}
+        for rel, rec in sorted((state.get("files") or {}).items()):
+            origin = rec.get("from", "")
+            if rel.startswith("nodes/") or not (brain.vault / rel).exists() or origin.startswith("("):
+                continue
+            dest = None
+            base = _base(rel, origin, folder)
+            name = rel[len(base) + 1:] if rel.startswith(base + "/") else posixpath.basename(rel)
+            for pattern, to in rules.items():
+                if _matches(str(pattern), origin):
+                    dest = f"{str(to).strip('/')}/{name}"
+                    break
+            if dest is None and node:
+                inside = rel[len(folder) + 1:] if rel.startswith(folder + "/") else posixpath.basename(rel)
+                dest = f"nodes/{node}/{_source_folder_name(source)}/{inside}"
+            if dest and dest != rel and dest not in taken and dest not in mapping.values():
+                mapping[rel] = dest
+    return mapping
+
+
 def placement(brain: Brain, source: dict, planned: str, origin: str, plan_origin: dict[str, str],
               files: dict[str, dict]) -> tuple[str, str]:
     """Where a page or file that is new in the source goes, and why ('rule', 'next to the
@@ -360,6 +403,11 @@ def placement(brain: Brain, source: dict, planned: str, origin: str, plan_origin
         return f"{where}/{name}", ("usual place" if where == base else "next to the pages beside it")
 
     # Pages only: images and uploads usually stay where they were imported.
+    node = source.get("node")
+    if node:
+        inside = planned[len(folder) + 1:] if planned.startswith(folder + "/") else posixpath.basename(planned)
+        return f"nodes/{node}/{_source_folder_name(source)}/{inside}", "the source's head node"
+
     in_use = any(rel.startswith(folder + "/") and rel.endswith(".md") and (brain.vault / rel).exists()
                  for rel in files)
     if in_use or not planned.endswith(".md"):

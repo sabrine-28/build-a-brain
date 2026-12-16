@@ -57,12 +57,12 @@ def build(brain: Brain, serve: bool = False, port: int = 8080) -> str:
 
 def _datasets_manifest(brain: Brain) -> None:
     """Write the Datasets list for the build, and keep it out of git."""
-    from brain.connections import DATASET_DIR, write_manifest
-    folder = brain.vault / DATASET_DIR
+    from brain.connections import results_dir, write_manifest
+    folder = brain.vault / results_dir(brain)
     if not folder.is_dir():
         return
     write_manifest(folder)
-    rel = f"vault/{DATASET_DIR}/index.json"
+    rel = f"vault/{results_dir(brain)}/index.json"
     ignore = brain.root / ".gitignore"
     text = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
     if rel not in text.splitlines():
@@ -115,9 +115,24 @@ def prepare(brain: Brain, src: Path) -> Path:
         raise BrainError("could not find the search suggestions in quartz.layout.ts")
     (dest / "quartz.layout.ts").write_text(layout, encoding="utf-8", newline="\n")
 
+    from brain import structure
+    db = structure.database_dir(brain)
+    if db != "datasets":
+        # The template's dashboard is written for vault/datasets/; point it at this brain's
+        # database folder.
+        for rel, old, new in (
+                ("quartz.layout.ts", 'manifest: "datasets/aiida/index.json"', f'manifest: "{db}/aiida/index.json"'),
+                ("quartz.layout.ts", 'slug === "datasets/index"', f'slug === "{db}/index"'),
+                ("quartz/components/styles/dataset.scss", 'data-slug="datasets/index"', f'data-slug="{db}/index"'),
+                ("quartz/components/DatasetDashboard.tsx", "vault/datasets/aiida", f"vault/{db}/aiida"),
+                ("quartz/components/scripts/dataset.inline.ts", "vault/datasets/aiida", f"vault/{db}/aiida")):
+            path = dest / rel
+            text = path.read_text(encoding="utf-8")
+            if old not in text:
+                raise BrainError(f"could not point the dashboard at vault/{db}/ ({rel})")
+            path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
     labels = {s["folder"]: s.get("label") or s["folder"] for s in brain.sources()}
     rank = {name: i for i, name in enumerate(_top_folders(brain))}
-    from brain import structure
     nodes = structure.head_nodes(brain)
     if nodes:
         # The home graph groups pages by head node, in brain.yml's order, named by title.
@@ -137,20 +152,20 @@ def tabs_for(brain: Brain) -> list[dict]:
     tabs = [{"label": "Brain", "slug": "index", "match": ["index"]}]
     if nodes:
         tabs[0]["match"] += [f"{structure.NODES}/", f"{structure.INBOX}/"]
-        if (brain.vault / structure.GUIDE / "index.md").exists():
-            tabs.append({"label": structure.page_title(brain, f"{structure.GUIDE}/index.md", "Guide"),
-                         "slug": "guide/index", "match": ["guide/"]})
-        if (brain.vault / "datasets" / "index.md").exists():
-            tabs.append({"label": structure.page_title(brain, f"{structure.DATABASE}/index.md", "Database"),
-                         "slug": "datasets/index", "match": ["datasets/"]})
+        for d, default in ((structure.contents_dir(brain), "Contents"), (structure.database_dir(brain), "Database")):
+            if (brain.vault / d / "index.md").exists():
+                tabs.append({"label": structure.page_title(brain, f"{d}/index.md", default),
+                             "slug": f"{d}/index", "match": [f"{d}/"]})
         return tabs
     labels = {s["folder"]: s.get("label") or s["folder"] for s in brain.sources()}
     folders = _top_folders(brain)
-    for name in sorted((f for f in folders if f != "datasets"), key=str.lower):
+    db = structure.database_dir(brain)
+    for name in sorted((f for f in folders if f != db), key=str.lower):
         tabs.append({"label": labels.get(name) or name.replace("-", " ").capitalize(),
                      "slug": f"{name}/index", "match": [f"{name}/"]})
-    if "datasets" in folders:
-        tabs.append({"label": "Datasets", "slug": "datasets/index", "match": ["datasets/"]})
+    if db in folders:
+        tabs.append({"label": structure.page_title(brain, f"{db}/index.md", "Database"),
+                     "slug": f"{db}/index", "match": [f"{db}/"]})
     return tabs
 
 

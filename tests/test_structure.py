@@ -32,7 +32,7 @@ def test_configure_creates_the_layout(brain_dir, wiki):
     assert list(b.config)[:3] == ["title", "base_url", "head_nodes"]
     v = brain_dir / "vault"
     assert "title: Materials" in (v / "nodes" / "materials" / "index.md").read_text()
-    assert (v / "guide" / "index.md").is_file() and (v / "sources" / ".gitkeep").is_file()
+    assert (v / "contents" / "index.md").is_file() and (v / "sources" / ".gitkeep").is_file()
     assert "head node" in (brain_dir / "AGENTS.md").read_text()
     assert (brain_dir / "CLAUDE.md").read_text() == "@AGENTS.md\n"
     assert "AGENTS.md" in (brain_dir / ".github" / "copilot-instructions.md").read_text()
@@ -59,7 +59,7 @@ def test_refresh_writes_guide_lists_related_and_tasks(brain_dir, wiki):
     (v / "sources" / "paper.pdf").write_bytes(b"%PDF")
     out = structure.refresh(project.load(brain_dir))
     assert out[0].startswith("head nodes: 3")
-    guide = (v / "guide" / "index.md").read_text()
+    guide = (v / "contents" / "index.md").read_text()
     assert "<!-- brain:directory start -->" in guide and "[Materials](nodes/materials/index.md)" in guide
     assert "Not yet placed" in guide
     mats = (v / "nodes" / "materials" / "index.md").read_text()
@@ -90,7 +90,7 @@ def test_harvested_file_leaves_the_task_list(brain_dir, wiki):
 
 def test_text_above_generated_sections_is_kept(brain_dir, wiki):
     configured(brain_dir, wiki)
-    guide = brain_dir / "vault" / "guide" / "index.md"
+    guide = brain_dir / "vault" / "contents" / "index.md"
     guide.write_text(guide.read_text() + "\nOur own words.\n")
     structure.refresh(project.load(brain_dir))
     structure.refresh(project.load(brain_dir))
@@ -127,10 +127,10 @@ def test_add_goes_to_inbox_in_a_head_node_brain(brain_dir, wiki, tmp_path):
 def test_site_has_one_brain_tab_for_all_head_nodes(brain_dir, wiki):
     b = configured(brain_dir, wiki)
     tabs = site.tabs_for(b)
-    assert [t["label"] for t in tabs] == ["Brain", "Contents", "Datasets"]
+    assert [t["label"] for t in tabs] == ["Brain", "Contents", "Database"]
     assert "nodes/" in tabs[0]["match"]
     # the tabs take their pages' titles
-    guide = brain_dir / "vault" / "guide" / "index.md"
+    guide = brain_dir / "vault" / "contents" / "index.md"
     guide.write_text(guide.read_text().replace("title: Contents", "title: Knowledge base"))
     assert site.tabs_for(project.load(brain_dir))[1]["label"] == "Knowledge base"
 
@@ -160,5 +160,44 @@ def test_nodes_folder_is_shown_as_brain(brain_dir, wiki):
     structure.refresh(project.load(brain_dir))
     text = page.read_text()
     assert "[Materials](nodes/materials/index.md)" in text
-    guide = (brain_dir / "vault" / "guide" / "index.md").read_text()
+    guide = (brain_dir / "vault" / "contents" / "index.md").read_text()
     assert "head node" not in guide.lower()
+
+
+def test_folder_names_can_be_changed_and_links_follow(brain_dir, wiki):
+    configured(brain_dir, wiki)
+    v = brain_dir / "vault"
+    (v / "nodes" / "materials" / "Note.md").write_text("See [contents](contents/index.md).\n")
+    b = project.load(brain_dir)
+    structure.set_paths(b, contents="toc", database="results")
+    b.save_config()
+    out = structure.configure(project.load(brain_dir), [])
+    assert any("renamed vault/toc/" in line for line in out)
+    assert (v / "toc" / "index.md").is_file() and not (v / "contents").exists()
+    assert (v / "results" / "index.md").is_file() and not (v / "database").exists()
+    assert "](toc/index.md)" in (v / "nodes" / "materials" / "Note.md").read_text()
+    labels = [t["slug"] for t in site.tabs_for(project.load(brain_dir))]
+    assert labels == ["index", "toc/index", "results/index"]
+    # applied once: running again changes nothing
+    assert not any("renamed" in line for line in structure.configure(project.load(brain_dir), []))
+
+
+def test_brain_without_paths_keeps_old_folder_names(brain_dir):
+    b = project.load(brain_dir)
+    b.config.pop("paths")
+    assert structure.contents_dir(b) == "guide" and structure.database_dir(b) == "datasets"
+
+
+def test_attachments_move_beside_the_pages_that_use_them(brain_dir, wiki):
+    b = configured(brain_dir, wiki)
+    v = brain_dir / "vault"
+    moves.move(b, "team-wiki/Guides", "nodes/workflows/")
+    (v / "team-wiki" / "uploads" / "unused.png").write_bytes(b"x")
+    out = structure.refresh(project.load(brain_dir))
+    assert any("moved beside the pages" in line for line in out)
+    assert (v / "nodes" / "workflows" / "Guides" / "files" / "plot.png").read_bytes() == b"\x89PNG"
+    assert not (v / "team-wiki" / "uploads" / "abc").exists()
+    guide = (v / "nodes" / "workflows" / "Guides" / "Getting-started.md").read_text()
+    assert "](nodes/workflows/Guides/files/plot.png)" in guide
+    tasks = (brain_dir / "knowledge" / "tasks.md").read_text()
+    assert "`team-wiki/uploads/unused.png`" in tasks.split("## Files no page uses")[1]

@@ -73,6 +73,8 @@ CONFIG_HEADER = """\
 # head_nodes   the brain's top-level sections, vault/nodes/<name>/ (`brain build --configure`)
 #   name, title (tab name; default from the name), description (what belongs there: an
 #   AI assistant following AGENTS.md uses it to place pages)
+# paths        folder names: contents (default contents), database (default database);
+#   change one and `brain update` renames the folder, links following
 # task_limit   how many tasks of each kind `brain update` lists (default 30)
 # sources      wikis and repositories pages were imported from (`brain add`)
 #   id, url, folder (vault folder the pages went into), label, wiki_urls (links

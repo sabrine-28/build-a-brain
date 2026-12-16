@@ -3,8 +3,9 @@
     vault/
       index.md          home page
       nodes/<name>/     one folder per head node (materials, software, ...), from brain.yml
-      guide/            a directory of the brain, its list written by `brain update`
-      datasets/         the Database page (results from connected databases)
+      contents/         a directory of the brain, its list written by `brain update`
+                        (folder name: `paths.contents` in brain.yml)
+      database/         the Database page and AiiDA results (`paths.database`)
       sources/          files dropped in for an AI assistant to harvest (PDF, Excel, slides):
                         not a page or tab on the site; each harvested file gets a note in a
                         head node that links to it
@@ -39,10 +40,60 @@ from brain.links import find_targets, is_external, split_anchor
 from brain.pages import GENERATED_RE, set_block, split_front_matter
 from brain.project import Brain, BrainError
 
-NODES, GUIDE, DATABASE, SOURCES, INBOX = "nodes", "guide", "datasets", "sources", "inbox"
+NODES, SOURCES, INBOX = "nodes", "sources", "inbox"
 TASKS = "knowledge/tasks.md"
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 TASK_LIMIT = 30
+FILES = "files"   # where attachments go, beside the pages that use them
+
+# Folder names a brain can set in brain.yml (`paths:`). A brain without the setting keeps
+# the names brains had before it existed; new brains get NEW_PATHS.
+LEGACY_PATHS = {"contents": "guide", "database": "datasets"}
+NEW_PATHS = {"contents": "contents", "database": "database"}
+
+
+def folder(brain: Brain, key: str) -> str:
+    value = (brain.config.get("paths") or {}).get(key) or LEGACY_PATHS[key]
+    return str(value).strip("/")
+
+
+def contents_dir(brain: Brain) -> str:
+    return folder(brain, "contents")
+
+
+def database_dir(brain: Brain) -> str:
+    return folder(brain, "database")
+
+
+def set_paths(brain: Brain, **values) -> None:
+    """Set folder names in brain.yml (contents=..., database=...); applied by apply_paths."""
+    paths = dict(brain.config.get("paths") or {})
+    for key, value in values.items():
+        if value:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", str(value)):
+                raise BrainError(f"{key} folder {value!r}: one folder name (letters, digits, . _ -)")
+            paths[key] = str(value)
+    if paths:
+        brain.config["paths"] = paths
+
+
+def apply_paths(brain: Brain) -> list[str]:
+    """Rename the contents and database folders to what brain.yml says, with `brain move`
+    (links follow). What was applied is kept in brain.lock, so a change in brain.yml is
+    applied once, by the next `brain update` or `brain build --configure`."""
+    from brain import moves
+    applied = brain.lock.setdefault("paths", {})
+    out = []
+    for key in LEGACY_PATHS:
+        target, current = folder(brain, key), applied.get(key) or LEGACY_PATHS[key]
+        if current != target and (brain.vault / current).is_dir():
+            if (brain.vault / target).exists():
+                raise BrainError(f"vault/{target}/ already exists: cannot rename vault/{current}/ to it")
+            moves.apply_moves(brain, moves.plan_move(brain, current, target))
+            out.append(f"vault/{current}/ renamed vault/{target}/ ({key})")
+        brain.lock.setdefault("paths", {})[key] = target
+    brain.save_lock()
+    return out
 
 
 # ------------------------------------------------------------------ head nodes
@@ -105,10 +156,11 @@ def configure(brain: Brain, new: list) -> list[str]:
         page = brain.vault / node_dir(n["name"]) / "index.md"
         if not page.exists():
             _write(page, f"---\ntitle: {n['title']}\nknowledge_role: navigation\n---\n\n{n['description']}\n")
-    guide = brain.vault / GUIDE / "index.md"
+    out += apply_paths(brain)
+    guide = brain.vault / contents_dir(brain) / "index.md"
     if not guide.exists():
         _write(guide, GUIDE_PAGE)
-        out.append("guide written: vault/guide/index.md")
+        out.append(f"contents page written: vault/{contents_dir(brain)}/index.md")
     # The folder holding the head nodes is shown on the site as "Brain", not "nodes".
     brain_page = brain.vault / NODES / "index.md"
     if not brain_page.exists():
@@ -186,23 +238,81 @@ def _links_from(text: str, pages: set[str]) -> set[str]:
     return out
 
 
-def is_structural(path: str, front: dict) -> bool:
-    """Pages that organise rather than say something: home, guide, Database, head node
-    index pages, navigation pages. They get no related pages and are not suggested."""
+def is_structural(path: str, front: dict, special: tuple = tuple(LEGACY_PATHS.values())) -> bool:
+    """Pages that organise rather than say something: home, contents, Database, head node
+    index pages, navigation pages. They get no related pages and are not suggested.
+    `special`: the brain's contents and database folders."""
     top = path.split("/", 1)[0]
-    return (path in ("index.md", f"{NODES}/index.md") or top in (GUIDE, DATABASE)
+    return (path in ("index.md", f"{NODES}/index.md") or top in special
             or re.fullmatch(rf"{NODES}/[^/]+/index\.md", path) is not None
             or front.get("knowledge_role") == "navigation")
+
+
+def tidy_files(brain: Brain, *, dry_run: bool = False) -> tuple[list[str], list[str]]:
+    """Attachments (images, scripts, PDFs from a wiki's uploads) outside the head nodes
+    move into a `files/` folder beside the pages that use them: the folder all those
+    pages share, if it is inside a head node. Nothing needs deciding, so no AI assistant
+    is involved; links follow (brain move). Returns (lines, files no page uses)."""
+    from brain import moves
+    skip = {NODES, contents_dir(brain), database_dir(brain), SOURCES}
+    all_files = moves._files(brain)
+    candidates = sorted(f for f in all_files
+                        if not f.endswith(".md") and "/" in f and f.split("/", 1)[0] not in skip)
+    if not candidates:
+        return [], []
+    refs: dict[str, set[str]] = defaultdict(set)
+    for page in (f for f in all_files if f.endswith(".md")):
+        text = (brain.vault / page).read_text(encoding="utf-8", errors="replace")
+        dests = [t.dest for t in find_targets(text)] + [m.group(2) for m in moves.SVG_HREF_RE.finditer(text)] \
+            + re.findall(r'<img\b[^>]*?\bsrc="([^"]+)"', text)
+        for dest in dests:
+            if is_external(dest) or dest.startswith("#"):
+                continue
+            found = moves._resolve(split_anchor(dest)[0], posixpath.dirname(page), all_files)
+            if found:
+                refs[found[0]].add(page)
+    mapping, unused = {}, []
+    for f in candidates:
+        pages = refs.get(f)
+        if not pages:
+            unused.append(f)
+            continue
+        common = posixpath.commonpath([posixpath.dirname(p) for p in pages])
+        if not common.startswith(NODES + "/"):
+            continue  # used from more than one head node, or from outside them: leave it
+        name = posixpath.basename(f)
+        dest = f"{common}/{FILES}/{name}"
+        if dest in all_files or dest in mapping.values():
+            dest = f"{common}/{FILES}/{posixpath.basename(posixpath.dirname(f))}-{name}"
+        if dest in all_files or dest in mapping.values():
+            continue
+        mapping[f] = dest
+    if not mapping:
+        return [], unused
+    if not dry_run:
+        moves.apply_moves(brain, mapping)
+    return [f"{len(mapping)} files {'would move' if dry_run else 'moved'} beside the pages that use them"], unused
 
 
 def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
     nodes = head_nodes(brain)
     if not nodes:
         return []
+    pre = [] if dry_run else apply_paths(brain)
+    from brain import moves, upstream
+    placed = moves.config_moves(brain)
+    if placed:
+        if not dry_run:
+            moves.apply_moves(brain, placed)
+        pre.append(f"{len(placed)} pages and files {'would be' if dry_run else ''} placed in head nodes "
+                   f"by brain.yml (`node` or `place`)".replace("  ", " "))
+    moved, unused = tidy_files(brain, dry_run=dry_run)
+    pre += moved
     texts = _pages(brain)
     fronts = {p: split_front_matter(t)[0] for p, t in texts.items()}
     titles = {p: _title(p, t) for p, t in texts.items()}
-    content = {p: t for p, t in texts.items() if not is_structural(p, fronts[p])}
+    special = (contents_dir(brain), database_dir(brain))
+    content = {p: t for p, t in texts.items() if not is_structural(p, fronts[p], special)}
     index = relevance.build(content, titles)
     in_node = {n["name"]: [p for p in content if p.startswith(node_dir(n["name"]) + "/")] for n in nodes}
     vectors = relevance.node_vectors(index, content, {n["name"]: (n["description"], in_node[n["name"]]) for n in nodes})
@@ -239,7 +349,7 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
         if new != texts[brain_path]:
             writes[brain_path] = new
 
-    guide_path = f"{GUIDE}/index.md"
+    guide_path = f"{contents_dir(brain)}/index.md"
     if guide_path in texts:
         text = writes.get(guide_path, texts[guide_path])
         new = set_block(text, "directory", _directory(brain, nodes, in_node, content, titles))
@@ -247,6 +357,9 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
             writes[guide_path] = new
 
     tasks = _tasks(brain, nodes, content, fronts, titles, index, vectors)
+    limit = int(brain.config.get("task_limit") or TASK_LIMIT)
+    tasks["deleted upstream"] = upstream.describe_gone(brain)[:limit]
+    tasks["unused files"] = [f"- `{f}`" for f in unused][:limit]
     counts = {k: len(v) for k, v in tasks.items()}
     if not dry_run:
         for p, text in writes.items():
@@ -255,8 +368,8 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
     summary = (f"head nodes: {len(nodes)}; related pages on {related_count} pages; "
                f"{len(writes)} pages {'would be ' if dry_run else ''}updated")
     todo = ", ".join(f"{v} {k}" for k, v in counts.items() if v)
-    return [summary, (f"tasks in {TASKS}: {todo}" if todo else "no tasks waiting")
-            + (" (dry run)" if dry_run else "")]
+    return pre + [summary, (f"tasks in {TASKS}: {todo}" if todo else "no tasks waiting")
+                  + (" (dry run)" if dry_run else "")]
 
 
 def _node_listing(n, pages, titles, index, vectors, content) -> str:
@@ -290,8 +403,9 @@ def _directory(brain, nodes, in_node, content, titles) -> str:
         count = len(in_node[n["name"]])
         desc = f": {n['description']}" if n["description"] else ""
         lines.append(f"- **{_link(n['title'], node_dir(n['name']) + '/index.md')}** ({count} pages){desc}")
-    if (brain.vault / DATABASE / "index.md").exists():
-        lines += ["", "## Database", "", f"- {_link(_db_title(brain), DATABASE + '/index.md')}: results from the "
+    db = database_dir(brain)
+    if (brain.vault / db / "index.md").exists():
+        lines += ["", "## Database", "", f"- {_link(_db_title(brain), db + '/index.md')}: results from the "
                   "databases this brain is connected to"]
     loose = [p for p in content if not p.startswith(NODES + "/")]
     if loose:
@@ -308,7 +422,7 @@ def page_title(brain: Brain, rel: str, default: str) -> str:
 
 
 def _db_title(brain: Brain) -> str:
-    return page_title(brain, f"{DATABASE}/index.md", "Database")
+    return page_title(brain, f"{database_dir(brain)}/index.md", "Database")
 
 
 def _person_only_sources(brain: Brain) -> set[str]:
@@ -372,6 +486,13 @@ def _tasks_page(tasks: dict[str, list[str]]) -> str:
                        "with `harvested_from: <path>` in its front matter, a link to the file, a summary and "
                        "key values with page references."),
         "new head nodes to fill": ("New head nodes", "Move pages that belong in these head nodes into them."),
+        "deleted upstream": ("Deleted in the source", "Pages their wiki or repository deleted. Decide with the "
+                             "person whether each is wrong (remove it) or still useful (keep it; it stays "
+                             "the brain's own page). `brain prune` removes, in one go, those not edited, not "
+                             "linked and without typed connections."),
+        "unused files": ("Files no page uses", "Attachments outside the head nodes that no page links to "
+                         "(files that pages use are moved beside them by `brain update`). Link them from "
+                         "the page they belong to, or ask the person whether they can be removed."),
     }
     for key, items in tasks.items():
         title, how = heads[key]
@@ -412,21 +533,30 @@ apply to any AI assistant (Claude, Copilot, Codex, Gemini, ...). Pages are Markd
 - `vault/nodes/<name>/`: one folder per **head node**. The head nodes and what belongs
   in each are listed under `head_nodes` in `brain.yml`, with a description. Every page
   belongs in one head node, in a sub-folder if that helps.
-- `vault/guide/`: a directory of the brain. Its list is written by `brain update`.
-- `vault/datasets/`: the Database page (results from connected databases). Leave it.
+- The contents page (`vault/contents/` by default; `paths.contents` in `brain.yml`): a
+  directory of the brain. Its list is written by `brain update`.
+- The Database page (`vault/database/` by default; `paths.database`): results from
+  connected databases. Leave it.
 - `vault/sources/`: files people drop in to be harvested (PDF, Excel, slides). They are
   not pages; each one gets a source note in a head node.
 - `vault/inbox/`: pages not yet placed.
+- Attachments (images, scripts) are moved by `brain update` into a `files/` folder beside
+  the pages that use them. Attachments no page uses are listed in the task list.
 - Pages imported from a wiki or repository keep `source` and `source_path` in their front
   matter. `brain update` uses them to keep the page updated wherever it is moved: never
   change or remove them.
+- `brain.yml` can place pages without you: a source's `node:` (its head node) and `place:`
+  rules (source folder -> vault folder). `brain update` moves pages by them. Suggest a
+  rule when you see a pattern rather than moving the same kind of page by hand each time.
+- When a source renames a page, `brain update` follows it. When a source deletes a page,
+  it is listed under "Deleted in the source"; a source with `mirror: true` removes them.
 
 ## Updating the brain
 
 When asked to update the brain:
 
 1. Run `brain update`. It brings in changes from the sources, refreshes related pages,
-   the guide and each head node's page list, and writes `knowledge/tasks.md`.
+   the contents page and each head node's page list, and writes `knowledge/tasks.md`.
 2. Work through `knowledge/tasks.md`:
    - **Pages to place**: decide which head node each page belongs in, from the head
      nodes' descriptions in `brain.yml` and the page itself ("Best fit" is only a hint),
@@ -437,11 +567,16 @@ When asked to update the brain:
      Body: a link to the file, a short summary, and key values, each with the page it is
      on. Quote numbers exactly as the file gives them.
    - **New head nodes**: move the pages that belong in a new head node into it.
+   - **Deleted in the source**: ask the person whether each page was wrong (remove it with
+     `brain prune`, which only removes unedited, unlinked pages, or by hand) or is still
+     useful (keep it). Never delete a page the person has not agreed to remove.
+   - **Files no page uses**: link each from the page it belongs to, or ask the person.
 3. If several pages from the same wiki folder went to the same place, suggest a `place`
    rule for that source in `brain.yml` (for example `place: {"FePt/": nodes/materials/FePt}`)
    so the next new pages there are placed without asking.
 4. Run `brain update` again, so the lists and related pages follow the moves.
 5. Tell the person what you moved, what you wrote and anything you were unsure of.
+   Put questions for the person in your reply, never in files left in the brain.
    Never run `brain sync`: the person reviews the changes and shares them.
 
 Pages marked **(person only)** in the task list come from a source that is not approved

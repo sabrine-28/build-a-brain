@@ -33,7 +33,7 @@ from pathlib import Path
 
 import yaml
 
-from brain import moves
+from brain import moves, upstream
 from brain.project import Brain, BrainError, git
 from brain.links import find_targets, wiki_path
 from brain.pages import read_tree, split_front_matter, title_for, unedited
@@ -319,12 +319,18 @@ def sha(data: bytes) -> str:
 def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = None,
         label: str | None = None, branch: str | None = None, wiki_urls: list[str] | None = None,
         path: str | None = None, docs_first: bool = False, exclude: list[str] | None = None,
-        link: bool = True, dry_run: bool = False) -> str:
+        link: bool = True, dry_run: bool = False, node: str | None = None, mirror: bool = False) -> str:
     """Import a source into a new vault folder. With docs_first (applications), a
     repository that has a docs/ folder is imported from there unless `path` is given;
     path "." imports the whole repository. With link, the new folder is linked from its
     parent folder's page, or from the home page for a top-level folder."""
     sid = sid or default_id(url)
+    if node:
+        from brain import structure
+        if node not in {n["name"] for n in structure.head_nodes(brain)}:
+            raise BrainError(f"no head node `{node}` in brain.yml (add it with `brain build --configure "
+                             f"--head-node \"{node}: description\"`)")
+        folder, link = folder or f"nodes/{node}/{default_folder(url)}", False
     if not folder and brain.config.get("head_nodes"):
         # A brain with head nodes: new pages wait in the inbox to be placed in them.
         folder, link = f"inbox/{default_folder(url)}", False
@@ -354,6 +360,10 @@ def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = 
         source["path"] = path.strip("/")
     if exclude:
         source["exclude"] = list(exclude)
+    if node:
+        source["node"] = node
+    if mirror:
+        source["mirror"] = True
     urls = wiki_urls or wiki_urls_for(remote) or wiki_urls_for(url)
     if urls:
         source["wiki_urls"] = urls
@@ -384,7 +394,7 @@ def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = 
     return summary + note + (f"; linked from {linked}" if linked else "")
 
 
-HOME_ROW_RE = re.compile(r"^\| \[Datasets\]\(datasets/index\.md\) \|.*$", re.MULTILINE)
+HOME_ROW_RE = re.compile(r"^\| \[(?:Datasets|Database)\]\([\w.-]+/index\.md\) \|.*$", re.MULTILINE)
 
 
 def link_from_parent(brain: Brain, folder: str, label: str) -> str | None:
@@ -429,22 +439,27 @@ class UpdateReport:
     placed: list[str] = field(default_factory=list)   # new pages not in their usual place, and why
     inbox: list[str] = field(default_factory=list)    # new pages waiting in inbox/ to be placed
     found_moved: list[str] = field(default_factory=list)  # pages moved by hand, found again
+    renamed: list[str] = field(default_factory=list)      # renamed in the source, followed
+    removed: list[str] = field(default_factory=list)      # mirror: deleted in the source, removed
 
     def lines(self) -> list[str]:
-        if self.old == self.new and not (self.added or self.refreshed or self.found_moved):
+        if self.old == self.new and not (self.added or self.refreshed or self.found_moved or self.renamed):
             return [f"{self.sid}: up to date ({short(self.new)})"]
         out = [f"{self.sid}: {short(self.old)} -> {short(self.new)}"]
         for title, items in (("added", self.added), ("refreshed", self.refreshed),
                              ("placed by rule or next to the pages beside them", self.placed),
                              ("new pages in inbox/, to place with `brain move`", self.inbox),
                              ("moved in the brain by hand, found by their front matter", self.found_moved),
+                             ("renamed in the source: the brain's copy follows", self.renamed),
+                             ("deleted in the source and removed (mirror)", self.removed),
                              ("changed in the source but edited in the brain (brain's copy kept)",
                               self.kept_edited),
                              ("changed in the source but deleted in the brain (not restored)",
                               self.skipped_removed),
                              ("new in the source but the path is taken in the brain (not written)",
                               self.skipped_exists),
-                             ("deleted in the source (kept in the brain)", self.gone_upstream)):
+                             ("deleted in the source: kept, listed in the task list (`brain prune` removes the "
+                              "unedited, unlinked ones)", [] if self.removed else self.gone_upstream)):
             if items:
                 out.append(f"  {title}: {len(items)}")
                 out += [f"    {i}" for i in items[:20]] + ([f"    ... {len(items) - 20} more"]
@@ -453,15 +468,17 @@ class UpdateReport:
 
 
 def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = False) -> UpdateReport:
-    source = brain.source(sid)
-    if source is None:
-        raise BrainError(f"no source `{sid}` in brain.yml (see `brain status`)")
     """Pages are found by where they came from (their record in brain.lock, or their
     front matter), not by where the import first put them, so pages moved in the brain
     keep receiving the source's changes. A record holds the page's origin (`from`), the
     hash of what was written (`sha`, to tell if it was edited here) and, once the page
     has been moved, the hash of the source's version (`src`, to tell if the source
-    changed)."""
+    changed). Renames in the source are followed; deletions are marked `gone` (or, with
+    `mirror: true`, removed). See brain/upstream.py."""
+    source = brain.source(sid)
+    if source is None:
+        raise BrainError(f"no source `{sid}` in brain.yml (see `brain status`)")
+    mirror = bool(source.get("mirror"))
     state = brain.lock.setdefault("sources", {}).setdefault(sid, {"commit": "", "files": {}})
     files = state.setdefault("files", {})
     report = UpdateReport(sid, state.get("commit", ""))
@@ -476,6 +493,30 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         return report
     plan = plan_import(snapshot, source)
     where = {rec.get("from"): rel for rel, rec in files.items()}  # origin -> current path
+    excluded = excluder(source.get("exclude"))
+    planned_origins = set(plan.origin.values())
+
+    # Renamed in the source: the brain's copy becomes the renamed page (no duplicate).
+    new_by_origin = {o: p for p, o in plan.origin.items() if o not in where}
+    renames = {a: b for a, b in upstream.git_renames(brain, source, state.get("commit", ""), snapshot.commit).items()
+               if a in where and b in new_by_origin}
+    leftover = [rel for rel, rec in files.items()
+                if rec.get("from") not in planned_origins and rec.get("from") not in renames]
+    for a, b in upstream.content_renames(brain, files, leftover, {p: plan.files[p] for p in new_by_origin.values()},
+                                         plan.origin).items():
+        if b not in renames.values():
+            renames[a] = b
+    rename_moves: dict[str, str] = {}
+    for old, new in renames.items():
+        rel = where.pop(old)
+        files[rel]["from"] = new
+        files[rel].pop("gone", None)
+        where[new] = rel
+        report.renamed.append(f"{rel}: {old} -> {new}")
+        planned_new = new_by_origin[new]
+        # Still where it was imported: it takes the new name too.
+        if rel.startswith(source["folder"] + "/") and rel != planned_new and not (brain.vault / planned_new).exists():
+            rename_moves[rel] = planned_new
 
     # Where every planned file is (or will be) in the brain; links are pointed there.
     current: dict[str, str] = {}
@@ -513,16 +554,16 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         path = brain.vault / rel
         if not path.exists():
             report.skipped_removed.append(rel)
-        elif not unedited(path.read_bytes(), record["sha"]):
+        elif not unedited(path.read_bytes(), record["sha"]) and not mirror:
             report.kept_edited.append(rel)
         else:
             writes[rel] = (_remapped(data, planned, remap), planned)
             report.refreshed.append(rel)
-    excluded = excluder(source.get("exclude"))
-    planned_origins = set(plan.origin.values())
     report.gone_upstream = sorted(rel for rel, rec in files.items()
                                   if rec.get("from") not in planned_origins
                                   and not excluded(rec.get("from", "")))
+    if mirror:
+        report.removed = [rel for rel in report.gone_upstream if (brain.vault / rel).exists()]
     if dry_run:
         return report
     for rel, (data, planned) in writes.items():
@@ -531,10 +572,22 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         if data != plan.files[planned]:
             record["src"] = sha(plan.files[planned])
         files[rel] = record
+    gone = set(report.gone_upstream)
+    for rel, rec in list(files.items()):
+        if rel in gone:
+            if mirror:
+                (brain.vault / rel).unlink(missing_ok=True)
+                files.pop(rel)
+            else:
+                rec["gone"] = True
+        else:
+            rec.pop("gone", None)
     if not new_only:
         state["commit"] = snapshot.commit
         state["imported"] = dt.date.today().isoformat()
     brain.save_lock()
+    if rename_moves:
+        moves.apply_moves(brain, rename_moves)
     return report
 
 
