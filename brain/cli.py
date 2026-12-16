@@ -4,6 +4,7 @@
   brain init <folder>            create a new, empty brain (here only)
   brain add <url|folder>         import a wiki or repository into a new vault folder
   brain update [<id>...]         bring in changes from sources and connected databases
+  brain move <path> <dest>       move a page or folder; its links, source and updates follow
   brain connect aiida ...        connect an AiiDA profile (results on the Datasets page)
   brain push-results             refresh and push your AiiDA results, without a clone
   brain sync                     share your changes and get everyone else's
@@ -21,7 +22,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from brain import build, connections, gitsync, history, project, remote, runner, settings, site, sources
+from brain import (build, connections, gitsync, history, moves, project, remote, runner, settings,
+                   site, sources)
 from brain.init import init
 from brain.project import BrainError
 
@@ -70,6 +72,18 @@ def _update(args) -> int:
             failed += 1
             print(f"ERROR   {exc}")
     return 1 if failed else 0
+
+
+def cmd_move(args) -> int:
+    brain = project.load(args.root)
+    if args.dry_run:
+        print("\n".join(moves.move(brain, args.path, args.dest, dry_run=True)))
+        return 0
+
+    def perform(record):
+        print("\n".join(moves.move(project.load(args.root), args.path, args.dest)))
+        return 0
+    return history.run(brain, "move", perform)
 
 
 def cmd_remove(args) -> int:
@@ -242,6 +256,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--new-only", action="store_true", help="only add new pages; refresh nothing")
     p.add_argument("--dry-run", action="store_true", help="show what would change")
     p.set_defaults(func=cmd_update)
+
+    p = sub.add_parser("move", help="move or rename a page, file or folder; links, its source "
+                       "and its updates follow it")
+    p.add_argument("path", help="what to move, as a path in vault/ (e.g. team-wiki/Guides)")
+    p.add_argument("dest", help="an existing folder to move it into, or its new path")
+    p.add_argument("--dry-run", action="store_true", help="show what would move")
+    p.set_defaults(func=cmd_move)
 
     p = sub.add_parser("remove", help="forget a source (its pages stay in the brain)")
     p.add_argument("id")

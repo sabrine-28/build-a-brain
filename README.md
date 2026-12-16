@@ -229,6 +229,7 @@ Where cron has no other way to sign in to GitLab, use the brain's SSH address
 | Write or edit pages | Edit `vault/` (in Obsidian or any editor), then `brain sync` |
 | Bring in what changed in the sources | `brain update`, then `brain sync` |
 | Add another wiki, repository or folder | `brain add <url or folder> --label "..."` (add `--folder applications/<name>` to file it under Applications), then `brain sync`. The new folder is linked from its parent page, or from the home page |
+| Organise pages by topic | `brain move <page or folder> <folder or new path>`, then `brain sync`. Links, connections and the page's updates from its source follow it |
 | Get everyone else's changes | `brain sync` |
 | Join a brain someone else made | `git clone <its git URL>`, `cd` into it, `brain sync` from then on |
 | See what is waiting | `brain status` |
@@ -314,6 +315,7 @@ brain sync
 | `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it, `--exclude` for pages not to import) and links it from its parent folder's page or the home page (`--no-link` skips that). Changes no existing page except adding that link |
 | `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |
 | `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
+| `brain move <path> <dest> [--dry-run]` | Moves or renames a page, file or folder in `vault/`: into `dest` if it is an existing folder (or ends with `/`), else to that new path. Rewrites links to it in every page (and its own relative links), keeps its record in `brain.lock` so `brain update` still refreshes it, updates `knowledge/relationships.json` if there is one, and keeps the old path as a redirect in `brain.lock`. Undo with `brain undo` |
 | `brain remove <id>` | Forgets a source. Its pages stay in the brain |
 | `brain connect aiida --profile P --user "First Last" [--share <group>...]` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
 | `brain connect aiida --repo <url> ...` | The same without a clone: connects, writes the results, commits and pushes |
@@ -329,11 +331,26 @@ brain sync
 
 | In the source | In the brain | Result |
 |---|---|---|
-| New page | — | Added |
-| Page changed | Not edited | Refreshed |
+| New page | — | Added, and placed (below) |
+| Page changed | Not edited (wherever it has been moved) | Refreshed |
 | Page changed | Edited | Brain's copy kept; listed |
-| Page changed | Deleted or moved | Not restored; listed |
+| Page changed | Deleted | Not restored; listed |
 | Page deleted | — | Kept in the brain; listed |
+
+Pages are found by where they came from, not by where they are: with `brain move`, or
+moved by hand (in Obsidian), a page keeps its `source` and `source_path` front matter, and
+`brain update` finds it there. Links in refreshed pages point at where the linked pages
+are now.
+
+A page new in the source is placed, in this order:
+
+1. by a rule in the source's `place` setting in `brain.yml`, for example
+   `place: {"Troubleshooting/": software/troubleshooting}` (a folder, a page name or a
+   `*` pattern, matched as for `exclude`);
+2. next to the pages beside it: if the other pages from its folder in the source were all
+   moved to one place, it goes there too;
+3. in its usual place, while the source's own vault folder still holds its pages;
+4. otherwise in `inbox/`, listed by `brain update`, to place with `brain move`.
 
 ### What an import changes
 
