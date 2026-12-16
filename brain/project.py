@@ -73,7 +73,10 @@ CONFIG_HEADER = """\
 # sources      wikis and repositories pages were imported from (`brain add`)
 #   id, url, folder (vault folder the pages went into), label, wiki_urls (links
 #   starting with these are rewritten to the imported copy), exclude (pages "Page",
-#   folders "Folder/" or patterns not imported; also applies to `brain update`)
+#   folders "Folder/" or patterns not imported; also applies to `brain update`),
+#   place (where `brain update` puts pages new in the source: {"Folder/" or pattern:
+#   vault folder}; without a rule, next to the pages beside them, else in inbox/ once
+#   the source's own folder is no longer used)
 # connections  databases the brain reads from (`brain connect`)
 #   aiida: profile, user, share (AiiDA groups), exporter (optional)
 """

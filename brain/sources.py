@@ -5,9 +5,11 @@ A source is something pages come *from*; the brain does not stay tied to it.
 - `brain add <url|path>` copies a source's pages into a new vault folder. It never
   touches pages that are already in the brain.
 - `brain update [<id>]` brings in what changed in the source since the last import:
-  new pages are added; pages nobody edited in the brain are refreshed; pages edited in
-  the brain are left alone and listed. Pages deleted or moved in the brain stay that way.
-  `--new-only` adds new pages and refreshes nothing.
+  new pages are added (placed by the source's `place` rules, next to the pages beside
+  them, or in inbox/; see brain/moves.py); pages nobody edited in the brain are
+  refreshed wherever they have been moved; pages edited in the brain are left alone
+  and listed. Pages deleted in the brain stay deleted. `--new-only` adds new pages and
+  refreshes nothing.
 
 What an import changes in a page, and nothing else:
 1. front matter: `title` (from the file name, as GitLab does), `source`, `source_path`;
@@ -31,6 +33,7 @@ from pathlib import Path
 
 import yaml
 
+from brain import moves
 from brain.project import Brain, BrainError, git
 from brain.links import find_targets, wiki_path
 from brain.pages import read_tree, split_front_matter, title_for
@@ -414,18 +417,24 @@ class UpdateReport:
     added: list[str] = field(default_factory=list)
     refreshed: list[str] = field(default_factory=list)
     kept_edited: list[str] = field(default_factory=list)    # changed in both: brain's copy kept
-    skipped_removed: list[str] = field(default_factory=list)  # deleted or moved in the brain
+    skipped_removed: list[str] = field(default_factory=list)  # deleted in the brain
     skipped_exists: list[str] = field(default_factory=list)   # a brain page already has that path
     gone_upstream: list[str] = field(default_factory=list)    # deleted in the source; kept here
+    placed: list[str] = field(default_factory=list)   # new pages not in their usual place, and why
+    inbox: list[str] = field(default_factory=list)    # new pages waiting in inbox/ to be placed
+    found_moved: list[str] = field(default_factory=list)  # pages moved by hand, found again
 
     def lines(self) -> list[str]:
-        if self.old == self.new and not (self.added or self.refreshed):
+        if self.old == self.new and not (self.added or self.refreshed or self.found_moved):
             return [f"{self.sid}: up to date ({short(self.new)})"]
         out = [f"{self.sid}: {short(self.old)} -> {short(self.new)}"]
         for title, items in (("added", self.added), ("refreshed", self.refreshed),
+                             ("placed by rule or next to the pages beside them", self.placed),
+                             ("new pages in inbox/, to place with `brain move`", self.inbox),
+                             ("moved in the brain by hand, found by their front matter", self.found_moved),
                              ("changed in the source but edited in the brain (brain's copy kept)",
                               self.kept_edited),
-                             ("changed in the source but deleted or moved in the brain (not restored)",
+                             ("changed in the source but deleted in the brain (not restored)",
                               self.skipped_removed),
                              ("new in the source but the path is taken in the brain (not written)",
                               self.skipped_exists),
@@ -441,47 +450,95 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
     source = brain.source(sid)
     if source is None:
         raise BrainError(f"no source `{sid}` in brain.yml (see `brain status`)")
+    """Pages are found by where they came from (their record in brain.lock, or their
+    front matter), not by where the import first put them, so pages moved in the brain
+    keep receiving the source's changes. A record holds the page's origin (`from`), the
+    hash of what was written (`sha`, to tell if it was edited here) and, once the page
+    has been moved, the hash of the source's version (`src`, to tell if the source
+    changed)."""
     state = brain.lock.setdefault("sources", {}).setdefault(sid, {"commit": "", "files": {}})
+    files = state.setdefault("files", {})
+    report = UpdateReport(sid, state.get("commit", ""))
+    if dry_run:
+        files = {k: dict(v) for k, v in files.items()}  # adoptions below are not saved
+    report.found_moved = moves.adopt_moved(brain, sid, files)
     snapshot = fetch(brain, source)
-    report = UpdateReport(sid, state.get("commit", ""), snapshot.commit)
+    report.new = snapshot.commit
     if snapshot.commit == state.get("commit"):
+        if report.found_moved and not dry_run:
+            brain.save_lock()
         return report
     plan = plan_import(snapshot, source)
-    files = state.setdefault("files", {})
-    writes: dict[str, bytes] = {}
-    for rel, data in plan.files.items():
-        path, record = brain.vault / rel, files.get(rel)
-        if record is None:
-            if path.exists():
-                report.skipped_exists.append(rel)
-            else:
-                writes[rel] = data
-                report.added.append(rel)
+    where = {rec.get("from"): rel for rel, rec in files.items()}  # origin -> current path
+
+    # Where every planned file is (or will be) in the brain; links are pointed there.
+    current: dict[str, str] = {}
+    new_files: list[tuple[str, str]] = []  # (planned, destination)
+    for planned, origin in plan.origin.items():
+        if origin in where:
+            current[planned] = where[origin]
+        else:
+            dest, why = moves.placement(brain, source, planned, origin, plan.origin, files)
+            current[planned] = dest
+            new_files.append((planned, dest))
+            if why == "inbox":
+                report.inbox.append(dest)
+            elif dest != planned:
+                report.placed.append(f"{dest} ({why})")
+    remap = {p: c for p, c in current.items() if p != c}
+
+    writes: dict[str, tuple[bytes, str]] = {}  # destination -> (bytes, planned)
+    for planned, dest in new_files:
+        if (brain.vault / dest).exists():
+            report.skipped_exists.append(dest)
+        else:
+            writes[dest] = (_remapped(plan.files[planned], planned, remap), planned)
+            report.added.append(dest)
+    for planned, data in plan.files.items():
+        origin = plan.origin[planned]
+        if origin not in where:
             continue
-        if sha(data) == record["sha"]:
+        rel = where[origin]
+        record = files[rel]
+        if sha(data) == record.get("src", record["sha"]):
             continue  # unchanged in the source
         if new_only:
             continue
+        path = brain.vault / rel
         if not path.exists():
             report.skipped_removed.append(rel)
         elif sha(path.read_bytes()) != record["sha"]:
             report.kept_edited.append(rel)
         else:
-            writes[rel] = data
+            writes[rel] = (_remapped(data, planned, remap), planned)
             report.refreshed.append(rel)
     excluded = excluder(source.get("exclude"))
-    report.gone_upstream = sorted(rel for rel in set(files) - set(plan.files)
-                                  if not excluded(files[rel].get("from", "")))
+    planned_origins = set(plan.origin.values())
+    report.gone_upstream = sorted(rel for rel, rec in files.items()
+                                  if rec.get("from") not in planned_origins
+                                  and not excluded(rec.get("from", "")))
     if dry_run:
         return report
-    for rel, data in writes.items():
+    for rel, (data, planned) in writes.items():
         _write(brain.vault / rel, data)
-        files[rel] = {"from": plan.origin[rel], "sha": sha(data)}
+        record = {"from": plan.origin[planned], "sha": sha(data)}
+        if data != plan.files[planned]:
+            record["src"] = sha(plan.files[planned])
+        files[rel] = record
     if not new_only:
         state["commit"] = snapshot.commit
         state["imported"] = dt.date.today().isoformat()
     brain.save_lock()
     return report
+
+
+def _remapped(data: bytes, planned: str, remap: dict[str, str]) -> bytes:
+    """A page's links pointed at where the pages it links to are now in the brain."""
+    if not remap or not planned.endswith(".md"):
+        return data
+    text = data.decode("utf-8")
+    new = moves.remap_links(text, remap)
+    return new.encode("utf-8") if new != text else data
 
 
 def remove(brain: Brain, sid: str) -> str:
