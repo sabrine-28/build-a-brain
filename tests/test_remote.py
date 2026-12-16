@@ -57,9 +57,9 @@ def test_connect_with_repo_pushes_connection_and_results(tmp_path, shared, monke
     server = on_server(shared, tmp_path, "check")
     b = project.load(server)
     assert b.connection("aiida-ada-lovelace")["machine"] == "ws1"
-    data = json.loads((server / "vault" / "datasets" / "aiida" / "ada-lovelace.json").read_text())
+    data = json.loads((server / "vault" / "database" / "aiida" / "ada-lovelace.json").read_text())
     assert data["processes"][0]["pk"] == 1
-    assert not (server / "vault" / "datasets" / "aiida" / "index.json").exists()   # brain site writes it
+    assert not (server / "vault" / "database" / "aiida" / "index.json").exists()   # brain site writes it
 
 
 def test_push_results_refreshes_this_machine(tmp_path, shared, monkeypatch):
@@ -69,7 +69,7 @@ def test_push_results_refreshes_this_machine(tmp_path, shared, monkeypatch):
     assert remote.push_results(shared, collect=collector(1))[-1] == "nothing new to share"
     assert remote.push_results(shared, collect=collector(2))[-1].startswith("shared with")
     server = on_server(shared, tmp_path, "check")
-    assert json.loads((server / "vault/datasets/aiida/ada.json").read_text())["processes"][0]["pk"] == 2
+    assert json.loads((server / "vault/database/aiida/ada.json").read_text())["processes"][0]["pk"] == 2
     assert project.load(server).connection("aiida-ada")["machine"] == host
 
 
@@ -81,7 +81,7 @@ def test_two_people_share_results_without_conflicts(tmp_path, shared, monkeypatc
     monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
     remote.push_results(shared, ids=["aiida-ada"], collect=collector(3))   # Ada's copy is behind
     server = on_server(shared, tmp_path, "check")
-    folder = server / "vault" / "datasets" / "aiida"
+    folder = server / "vault" / "database" / "aiida"
     assert sorted(p.name for p in folder.glob("*.json")) == ["ada.json", "grace.json"]
     assert {c["id"] for c in project.load(server).connections()} == {"aiida-ada", "aiida-grace"}
 
@@ -101,7 +101,7 @@ def test_repo_that_is_not_a_brain(tmp_path, monkeypatch):
 def test_site_writes_the_datasets_list_and_keeps_it_out_of_git(tmp_path):
     init(tmp_path / "b")
     b = project.load(tmp_path / "b")
-    folder = b.vault / "datasets" / "aiida"
+    folder = b.vault / "database" / "aiida"
     folder.mkdir(parents=True)
     (folder / "ada.json").write_text("{}")
     (folder / "index.json").write_text('{"files": []}')
@@ -109,9 +109,9 @@ def test_site_writes_the_datasets_list_and_keeps_it_out_of_git(tmp_path):
     git(b.root, "commit", "-q", "-m", "an older brain committed the list")
     site._datasets_manifest(b)
     assert json.loads((folder / "index.json").read_text()) == {"files": ["ada.json"]}
-    assert "vault/datasets/aiida/index.json" in (b.root / ".gitignore").read_text().splitlines()
-    tracked = project.git(b.root, "ls-files", "vault/datasets/aiida").stdout.split()
-    assert tracked == ["vault/datasets/aiida/ada.json"]
+    assert "vault/database/aiida/index.json" in (b.root / ".gitignore").read_text().splitlines()
+    tracked = project.git(b.root, "ls-files", "vault/database/aiida").stdout.split()
+    assert tracked == ["vault/database/aiida/ada.json"]
 
 
 def test_connect_remembers_and_push_results_needs_no_repo(tmp_path, shared, monkeypatch):
@@ -149,7 +149,7 @@ def test_configure_saves_the_brain_without_groups_and_dftflow_push_works(tmp_pat
     assert settings.results() == [{"repo": shared, "id": "aiida-ada"}]
     server = on_server(shared, tmp_path, "check")
     assert project.load(server).connection("aiida-ada")["share"] == []
-    assert not (server / "vault/datasets/aiida/ada.json").exists()
+    assert not (server / "vault/database/aiida/ada.json").exists()
     # Nothing shared yet: a plain push-results (cron) writes nothing.
     assert remote.push_remembered(collect=no_aiida)[-1].endswith("nothing new to share")
     # Like `dftflow run`: the first group is added and the results pushed.
@@ -157,7 +157,7 @@ def test_configure_saves_the_brain_without_groups_and_dftflow_push_works(tmp_pat
     assert any("now sharing group batch1" in line for line in lines)
     server = on_server(shared, tmp_path, "check2")
     assert project.load(server).connection("aiida-ada")["share"] == ["group:batch1"]
-    assert json.loads((server / "vault/datasets/aiida/ada.json").read_text())["processes"][0]["pk"] == 7
+    assert json.loads((server / "vault/database/aiida/ada.json").read_text())["processes"][0]["pk"] == 7
 
 
 def test_configure_another_brain_adds_it_and_reconfiguring_keeps_groups(tmp_path, shared, monkeypatch):

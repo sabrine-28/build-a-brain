@@ -1,11 +1,12 @@
 """brain: build and share a team's knowledge brain from wikis, repositories and databases.
 
   brain build <recipe|name> ...  make a new brain in a new GitLab repository, in one step
-  brain build --configure        add head nodes to an existing brain (nodes/, guide/, AGENTS.md)
+  brain build --configure        add head nodes to an existing brain (nodes/, contents/, AGENTS.md)
   brain init <folder>            create a new, empty brain (here only)
   brain add <url|folder>         import a wiki or repository into a new vault folder
   brain update [<id>...]         bring in changes from sources and connected databases
   brain move <path> <dest>       move a page or folder; its links, source and updates follow
+  brain prune [<id>]             remove pages deleted in their source (unedited, unlinked)
   brain connect aiida ...        connect an AiiDA profile (results on the Datasets page)
   brain push-results             refresh and push your AiiDA results, without a clone
   brain sync                     share your changes and get everyone else's
@@ -24,7 +25,7 @@ import sys
 from pathlib import Path
 
 from brain import (build, connections, gitsync, history, moves, project, remote, runner, settings,
-                   site, sources, structure)
+                   site, sources, structure, upstream)
 from brain.init import init
 from brain.project import BrainError
 
@@ -38,7 +39,8 @@ def cmd_add(args) -> int:
     brain = project.load(args.root)
     print(sources.add(brain, args.source, sid=args.id, folder=args.folder, label=args.label,
                       branch=args.branch, wiki_urls=args.wiki_url, path=args.path,
-                      exclude=args.exclude, link=not args.no_link, dry_run=args.dry_run))
+                      exclude=args.exclude, link=not args.no_link, dry_run=args.dry_run,
+                      node=args.node, mirror=args.mirror))
     if not args.dry_run:
         print("Run `brain sync` to share it.")
     return 0
@@ -88,6 +90,18 @@ def cmd_move(args) -> int:
         print("\n".join(moves.move(project.load(args.root), args.path, args.dest)))
         return 0
     return history.run(brain, "move", perform)
+
+
+def cmd_prune(args) -> int:
+    brain = project.load(args.root)
+    if args.dry_run:
+        print("\n".join(upstream.prune(brain, args.id, dry_run=True)))
+        return 0
+
+    def perform(record):
+        print("\n".join(upstream.prune(project.load(args.root), args.id)))
+        return 0
+    return history.run(brain, "prune", perform)
 
 
 def cmd_remove(args) -> int:
@@ -146,8 +160,10 @@ def cmd_build(args) -> int:
         return 0
     if args.configure:
         brain = project.load(args.root or (Path(args.target) if args.target else None))
+        structure.set_paths(brain, contents=args.contents_folder, database=args.database_folder)
+        brain.save_config()
         nodes = list(args.head_node or [])
-        if not nodes and sys.stdin.isatty():
+        if not nodes and not (args.contents_folder or args.database_folder) and sys.stdin.isatty():
             nodes = ask_head_nodes(structure.head_nodes(brain))
         for line in structure.configure(brain, nodes):
             print(line)
@@ -266,9 +282,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--head-node", action="append", metavar='"NAME: DESCRIPTION"',
                    help="a top-level section of the brain and what belongs there (repeatable); "
                         "asked for if none are given")
+    p.add_argument("--contents-folder", metavar="NAME", help="with --configure: the vault folder of the "
+                   "contents page (default contents; brains made before this setting: guide). Renames it "
+                   "if it exists; links follow")
+    p.add_argument("--database-folder", metavar="NAME", help="with --configure: the vault folder of the "
+                   "Database page and AiiDA results (default database; older brains: datasets)")
     p.add_argument("--configure", action="store_true",
                    help="for an existing brain (here, or the folder given): add head nodes and "
-                        "create nodes/, guide/, sources/ and AGENTS.md")
+                        "create nodes/, the contents page, sources/ and AGENTS.md")
     p.set_defaults(func=cmd_build)
 
     p = sub.add_parser("init", help="create a new, empty brain (here only)")
@@ -291,6 +312,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wiki-url", action="append", help="web address prefix of the wiki's pages, "
                    "if it cannot be worked out from the git URL (repeatable)")
     p.add_argument("--dry-run", action="store_true", help="show what would be imported")
+    p.add_argument("--node", help="the head node its pages go in (vault/nodes/<node>/<folder>/); "
+                   "kept in brain.yml, so new pages follow")
+    p.add_argument("--mirror", action="store_true", help="always follow the source: its pages are "
+                   "overwritten even if edited here, and pages deleted there are removed here")
     p.set_defaults(func=cmd_add)
 
     p = sub.add_parser("update", help="bring in changes from sources and connected databases")
@@ -305,6 +330,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("dest", help="an existing folder to move it into, or its new path")
     p.add_argument("--dry-run", action="store_true", help="show what would move")
     p.set_defaults(func=cmd_move)
+
+    p = sub.add_parser("prune", help="remove pages deleted in their source that were not edited, "
+                       "are not linked and have no typed connections")
+    p.add_argument("id", nargs="?", help="only this source (default: all)")
+    p.add_argument("--dry-run", action="store_true", help="show what would be removed")
+    p.set_defaults(func=cmd_prune)
 
     p = sub.add_parser("remove", help="forget a source (its pages stay in the brain)")
     p.add_argument("id")

@@ -16,7 +16,7 @@ vault/.obsidian/workspace*.json
 vault/.obsidian/cache
 vault/.trash/
 # The Datasets list, written by `brain site`
-vault/datasets/aiida/index.json
+vault/database/aiida/index.json
 # Written by `brain update`
 knowledge/tasks.md
 """
@@ -34,7 +34,7 @@ links.
 
 | Folder | What it holds |
 |---|---|
-| [Datasets](datasets/index.md) | Results from the databases this brain is connected to |
+| [Database](database/index.md) | Results from the databases this brain is connected to |
 
 Imported sources get their own folder, and `brain add` adds a row here for each.
 It only adds: rows and text you write stay as they are.
@@ -42,7 +42,7 @@ It only adds: rows and text you write stay as they are.
 
 DATASETS = """\
 ---
-title: Datasets
+title: Database
 ---
 
 Results from the databases this brain is connected to, as a dashboard and, per
@@ -95,16 +95,19 @@ def init(path: Path, title: str | None = None, remote: str | None = None) -> str
         raise BrainError(f"{path} is not empty; `brain init` needs an empty or new folder")
     path.mkdir(parents=True, exist_ok=True)
     title = title or path.name
-    brain = Brain(path, {"title": title, "base_url": "", "sources": [], "connections": []}, {})
+    brain = Brain(path, {"title": title, "base_url": "", "paths": {"contents": "contents", "database": "database"},
+                         "sources": [], "connections": []}, {"paths": {"contents": "contents", "database": "database"}})
     brain.save_config()
     brain.save_lock()
     files = {
         ".gitignore": GITIGNORE,
         "README.md": README.format(title=title),
         "vault/index.md": HOME.format(title=title),
-        "vault/datasets/index.md": DATASETS,
+        "vault/database/index.md": DATASETS,
         "vault/.obsidian/app.json": json.dumps(OBSIDIAN_APP, indent=2) + "\n",
     }
+    from brain.structure import agent_files
+    files.update(agent_files())
     for rel, text in files.items():
         target = path / rel
         target.parent.mkdir(parents=True, exist_ok=True)

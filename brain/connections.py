@@ -21,7 +21,13 @@ from pathlib import Path
 
 from brain.project import Brain, BrainError
 
-DATASET_DIR = "datasets/aiida"
+DATASET_DIR = "datasets/aiida"  # a brain without `paths:` in brain.yml
+
+
+def results_dir(brain: Brain) -> str:
+    """Where AiiDA results go: <database folder>/aiida (vault/datasets/aiida by default)."""
+    from brain import structure
+    return f"{structure.database_dir(brain)}/aiida"
 
 
 def connect_aiida(brain: Brain, *, profile: str, user: str, share: list[str],
@@ -70,9 +76,9 @@ def refresh(brain: Brain, conn: dict, collect=None) -> str:
             raise BrainError(f"{conn['id']}: could not load AiiDA profile {conn['profile']}: {exc}") from exc
         collect = _exporter(conn)
     data = collect(settings, conn["share"])
-    folder = brain.vault / DATASET_DIR
+    folder = brain.vault / results_dir(brain)
     write_files(folder, _slug(conn["user"]), data)
-    return f"{conn['id']}: {len(data.get('processes', []))} processes -> vault/{DATASET_DIR}/{_slug(conn['user'])}.md"
+    return f"{conn['id']}: {len(data.get('processes', []))} processes -> vault/{results_dir(brain)}/{_slug(conn['user'])}.md"
 
 
 def _exporter(conn: dict):

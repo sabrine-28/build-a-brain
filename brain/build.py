@@ -262,7 +262,8 @@ def _write_home(brain: project.Brain) -> None:
         top = s["folder"].split("/")[0]
         labels.setdefault(top, "Applications" if top == "applications" else (s.get("label") or top))
     rows = [f"| [{label}]({top}/index.md) | Imported with `brain add` |" for top, label in labels.items()]
-    rows.append("| [Datasets](datasets/index.md) | Results from the databases this brain is connected to |")
+    rows.append(f"| [Database]({structure.database_dir(brain)}/index.md) | Results from the databases this "
+                "brain is connected to |")
     for top in labels:
         page = brain.vault / top / "index.md"
         if top == "applications" and not page.exists():
@@ -271,7 +272,7 @@ def _write_home(brain: project.Brain) -> None:
             page.write_text(f"---\ntitle: Applications\n---\n\n{links}\n", encoding="utf-8", newline="\n")
     home = brain.vault / "index.md"
     text = home.read_text(encoding="utf-8")
-    text = re.sub(r"\| \[Datasets\]\(datasets/index\.md\) \|[^\n]*", "\n".join(rows), text, count=1)
+    text = re.sub(r"\| \[(?:Datasets|Database)\]\([\w.-]+/index\.md\) \|[^\n]*", "\n".join(rows), text, count=1)
     text = text.replace("Imported sources get their own folder, and `brain add` adds a row here for each.\n"
                         "It only adds: rows and text you write stay as they are.",
                         "Sources added later get their own folder, and `brain add` adds a row here for\n"

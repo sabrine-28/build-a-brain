@@ -319,6 +319,8 @@ brain sync
 | `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |
 | `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
 | `brain move <path> <dest> [--dry-run]` | Moves or renames a page, file or folder in `vault/`: into `dest` if it is an existing folder (or ends with `/`), else to that new path. Rewrites links to it in every page (and its own relative links), keeps its record in `brain.lock` so `brain update` still refreshes it, updates `knowledge/relationships.json` if there is one, and keeps the old path as a redirect in `brain.lock`. Undo with `brain undo` |
+| `brain add <url or folder> --node <head node> [--mirror]` | Imports straight into a head node (`vault/nodes/<node>/<folder>/`); `--mirror` makes the source always win (see below) |
+| `brain prune [<id>] [--dry-run]` | Removes pages deleted in their source that were not edited here, are not linked from other pages and have no typed connections; lists the rest and why. Undo with `brain undo` |
 | `brain remove <id>` | Forgets a source. Its pages stay in the brain |
 | `brain connect aiida --profile P --user "First Last" [--share <group>...]` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
 | `brain connect aiida --repo <url> ...` | The same without a clone: connects, writes the results, commits and pushes |
@@ -338,7 +340,12 @@ brain sync
 | Page changed | Not edited (wherever it has been moved) | Refreshed |
 | Page changed | Edited | Brain's copy kept; listed |
 | Page changed | Deleted | Not restored; listed |
-| Page deleted | — | Kept in the brain; listed |
+| Page renamed | — | The brain's copy follows the rename (no duplicate); if it is still where it was imported, it takes the new name too |
+| Page deleted | — | Kept, marked as deleted, listed under "Deleted in the source" in `knowledge/tasks.md`; `brain prune` removes the unedited, unlinked ones |
+
+A source with `mirror: true` in `brain.yml` (or `brain add --mirror`) always follows the
+source: changes overwrite the brain's copy even if it was edited, and pages deleted in the
+source are removed. Use it for things nobody edits in the brain, such as a tool's docs.
 
 Pages are found by where they came from, not by where they are: with `brain move`, or
 moved by hand (in Obsidian), a page keeps its `source` and `source_path` front matter, and
@@ -348,12 +355,35 @@ are now.
 A page new in the source is placed, in this order:
 
 1. by a rule in the source's `place` setting in `brain.yml`, for example
-   `place: {"Troubleshooting/": software/troubleshooting}` (a folder, a page name or a
+   `place: {"Troubleshooting/": nodes/software/troubleshooting}` (a folder, a page name or a
    `*` pattern, matched as for `exclude`);
 2. next to the pages beside it: if the other pages from its folder in the source were all
    moved to one place, it goes there too;
-3. in its usual place, while the source's own vault folder still holds its pages;
-4. otherwise in `inbox/`, listed by `brain update`, to place with `brain move`.
+3. in the source's head node, if it has `node:` (`vault/nodes/<node>/<folder>/...`);
+4. in its usual place, while the source's own vault folder still holds its pages;
+5. otherwise in `inbox/`, listed by `brain update`, to place with `brain move`.
+
+`place` and `node` also apply to pages already imported: with head nodes, `brain update`
+moves every imported page that is not yet in a head node to where `brain.yml` says, so a
+brain can be reorganised by editing `brain.yml` alone:
+
+```yaml
+sources:
+  - id: team-wiki
+    url: https://gitlab.example.com/team/project.wiki.git
+    folder: team-wiki
+    node: workflows                        # everything from this wiki, unless a rule says otherwise
+    place:
+      "FePt/": nodes/materials/FePt        # this wiki folder goes here
+      "Software": nodes/software           # and this page here
+  - id: my-tool
+    url: https://github.com/me/my-tool.git
+    folder: my-tool
+    node: software
+    mirror: true                           # nobody edits these here: always follow the source
+```
+
+Pages that need judgement (no rule, no `node`) go to `inbox/` and the task list.
 
 ### Head nodes
 
@@ -372,8 +402,8 @@ head_nodes:
 vault/
   index.md          home page
   nodes/<name>/     one folder per head node: all part of the one brain (the Brain tab)
-  guide/            a directory of the brain (its list is written by brain update)
-  datasets/         the Database page
+  contents/         a directory of the brain (its list is written by brain update)
+  database/         the Database page and AiiDA results
   sources/          files to harvest (PDF, Excel, slides): not pages; each gets a note
   inbox/            pages not yet placed (new imports land here)
 AGENTS.md           instructions for any AI assistant (CLAUDE.md etc. only point to it)
@@ -386,10 +416,28 @@ With head nodes, `brain update` also:
   "Related pages elsewhere";
 - adds a **Related** list to each page: pages that share its words (TF-IDF, computed
   locally; no AI model). These are suggestions and are rewritten on every update;
+- moves attachments (images, scripts, a wiki's uploads) outside the head nodes into a
+  `files/` folder beside the pages that use them, links following; no AI assistant needed;
 - writes `knowledge/tasks.md`: pages outside the head nodes (with the best-fitting head
-  node), files in `sources/` without a note, and new head nodes with no pages yet.
+  node), files in `sources/` without a note, new head nodes with no pages yet, and
+  attachments no page uses.
 
-Placing pages, harvesting files and filling new head nodes need judgement: ask any AI
+Folder names are set in `brain.yml`:
+
+```yaml
+paths:
+  contents: contents    # brains made before this setting: guide
+  database: database    # brains made before this setting: datasets
+```
+
+Change one (or use `brain build --configure --contents-folder <name>` /
+`--database-folder <name>`) and the next `brain update` renames the folder; links, the
+Database dashboard and `brain push-results` follow.
+
+Every brain gets `AGENTS.md` (from `brain init`, `brain build` or `brain build --configure`),
+with `CLAUDE.md`, `.github/copilot-instructions.md` and `GEMINI.md` pointing to it, so any AI
+assistant can work on the brain. Placing pages, harvesting files, filling new head nodes and
+deciding about pages deleted upstream need judgement: ask any AI
 assistant that reads `AGENTS.md` to update the brain (it runs `brain update`, works
 through the tasks with `brain move`, and runs `brain update` again), or do them by hand.
 Adding a head node later (`brain build --configure --head-node ...`) lists it as a task,

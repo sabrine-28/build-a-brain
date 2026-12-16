@@ -132,10 +132,10 @@ def test_build_everything_locally(tmp_path, wiki, app_repo):
     assert (root / "vault" / "team-wiki" / "Guides" / "Getting-started.md").is_file()
     assert (root / "vault" / "applications" / "my-tool" / "usage.md").is_file()
     assert "[my-tool](applications/my-tool/index.md)" in (root / "vault" / "applications" / "index.md").read_text()
-    assert (root / "vault" / "datasets" / "aiida" / "ada-lovelace.json").is_file()
+    assert (root / "vault" / "database" / "aiida" / "ada-lovelace.json").is_file()
     home = (root / "vault" / "index.md").read_text()
     assert "[Team wiki](team-wiki/index.md)" in home and "[Applications](applications/index.md)" in home
-    assert "[Datasets](datasets/index.md)" in home
+    assert "[Database](database/index.md)" in home
     assert not (root / ".gitlab-ci.yml").exists()                     # no site given
     assert project.git(root, "status", "--porcelain").stdout == ""      # all committed
     assert any("Local only" in line for line in lines)

@@ -52,7 +52,15 @@ def checkout(url: str) -> Path:
         git(path, "reset", "--quiet", "--hard", "FETCH_HEAD", check=True)
     if not (path / project.CONFIG).is_file():
         raise BrainError(f"{url} is not a brain (no {project.CONFIG})")
+    sparse = _sparse(path)
+    if sparse != SPARSE:  # the brain's database folder is not vault/datasets
+        git(path, "sparse-checkout", "set", *sparse, check=True)
     return path
+
+
+def _sparse(path: Path) -> list[str]:
+    from brain import structure
+    return [f"vault/{structure.database_dir(project.load(path))}"]
 
 
 def _branch(path: Path) -> str:
@@ -64,7 +72,7 @@ def _cycle(url: str, apply, message: str) -> list[str]:
     for attempt in range(1, TRIES + 1):
         path = checkout(url)
         lines = apply(project.load(path))
-        git(path, "add", "-A", "--", project.CONFIG, *SPARSE, check=True)
+        git(path, "add", "-A", "--", project.CONFIG, *_sparse(path), check=True)
         if not git(path, "diff", "--cached", "--name-only").stdout.strip():
             return lines + ["nothing new to share"]
         git(path, "commit", "--quiet", "-m", message, check=True)
