@@ -61,7 +61,7 @@ def test_refresh_writes_guide_lists_related_and_tasks(brain_dir, wiki):
     assert out[0].startswith("head nodes: 3")
     guide = (v / "guide" / "index.md").read_text()
     assert "<!-- brain:directory start -->" in guide and "[Materials](nodes/materials/index.md)" in guide
-    assert "Not yet in a head node" in guide
+    assert "Not yet placed" in guide
     mats = (v / "nodes" / "materials" / "index.md").read_text()
     assert "[FePt MAE](nodes/materials/FePt-MAE.md)" in mats
     fept = (v / "nodes" / "materials" / "FePt.md").read_text()
@@ -127,11 +127,11 @@ def test_add_goes_to_inbox_in_a_head_node_brain(brain_dir, wiki, tmp_path):
 def test_site_has_one_brain_tab_for_all_head_nodes(brain_dir, wiki):
     b = configured(brain_dir, wiki)
     tabs = site.tabs_for(b)
-    assert [t["label"] for t in tabs] == ["Brain", "Guide", "Datasets"]
+    assert [t["label"] for t in tabs] == ["Brain", "Contents", "Datasets"]
     assert "nodes/" in tabs[0]["match"]
     # the tabs take their pages' titles
     guide = brain_dir / "vault" / "guide" / "index.md"
-    guide.write_text(guide.read_text().replace("title: Guide", "title: Knowledge base"))
+    guide.write_text(guide.read_text().replace("title: Contents", "title: Knowledge base"))
     assert site.tabs_for(project.load(brain_dir))[1]["label"] == "Knowledge base"
 
 
@@ -151,3 +151,14 @@ def test_relevance_scores_shared_words():
                            "c.md": "installing python and compilers"})
     assert idx.related("a.md")[0][0] == "b.md"
     assert all(o != "c.md" for o, _ in idx.related("a.md"))
+
+
+def test_nodes_folder_is_shown_as_brain(brain_dir, wiki):
+    configured(brain_dir, wiki)
+    page = brain_dir / "vault" / "nodes" / "index.md"
+    assert "title: Brain" in page.read_text()
+    structure.refresh(project.load(brain_dir))
+    text = page.read_text()
+    assert "[Materials](nodes/materials/index.md)" in text
+    guide = (brain_dir / "vault" / "guide" / "index.md").read_text()
+    assert "head node" not in guide.lower()
