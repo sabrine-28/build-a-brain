@@ -124,14 +124,13 @@ def prepare(brain: Brain, src: Path) -> Path:
 
 def tabs_for(brain: Brain) -> list[dict]:
     """Brain (home), then one tab per top-level vault folder, Datasets last. A brain with
-    head nodes: Brain, one tab per head node (its title), Guide, Database."""
+    head nodes has three tabs: Brain (the home page and every head node: they are one
+    brain), Guide and Database."""
     from brain import structure
     nodes = structure.head_nodes(brain)
     tabs = [{"label": "Brain", "slug": "index", "match": ["index"]}]
     if nodes:
-        for n in nodes:
-            d = structure.node_dir(n["name"])
-            tabs.append({"label": n["title"], "slug": f"{d}/index", "match": [f"{d}/"]})
+        tabs[0]["match"] += [f"{structure.NODES}/", f"{structure.INBOX}/"]
         if (brain.vault / structure.GUIDE / "index.md").exists():
             tabs.append({"label": "Guide", "slug": "guide/index", "match": ["guide/"]})
         if (brain.vault / "datasets" / "index.md").exists():
