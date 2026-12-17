@@ -39,6 +39,21 @@ def test_site_files_are_used_and_customize_replaces_them(brain_dir, tmp_path, ca
     assert main(["--root", str(brain_dir), "site", "--customize", str(tmp_path / "nope.txt")]) == 1
 
 
+def test_a_custom_scss_without_the_main_styles_still_gets_them(brain_dir, tmp_path, capsys):
+    # a theme written as plain CSS: the build's copy loads base.scss first; the brain's file is untouched
+    plain = ":root { --secondary: #7b3fa0; }\n"
+    (brain_dir / "site" / "custom.scss").write_text(plain)
+    capsys.readouterr()
+    built = (site.prepare(project.load(brain_dir), site.template()) / "quartz" / "styles" / "custom.scss").read_text()
+    assert built.startswith('@use "./base.scss";') and plain in built
+    assert "does not load the main styles" in capsys.readouterr().out
+    assert (brain_dir / "site" / "custom.scss").read_text() == plain
+    # a file that already loads them is used as it is
+    (brain_dir / "site" / "custom.scss").write_text("// mine\n@use './base';\n" + plain)
+    built = (site.prepare(project.load(brain_dir), site.template()) / "quartz" / "styles" / "custom.scss").read_text()
+    assert built == "// mine\n@use './base';\n" + plain
+
+
 def test_site_folder_in_brain_yml(brain_dir, tmp_path):
     shared = tmp_path / "shared-site"
     shared.mkdir()
