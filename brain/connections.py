@@ -110,7 +110,13 @@ def refresh(brain: Brain, conn: dict, collect=None) -> str:
     data = collect(settings, conn["share"])
     folder = brain.vault / results_dir(brain)
     write_files(folder, _slug(conn["user"]), data)
-    return f"{conn['id']}: {len(data.get('processes', []))} processes -> vault/{results_dir(brain)}/{_slug(conn['user'])}.md"
+    n = len(data.get("processes", []))
+    line = f"{conn['id']}: {n} processes -> vault/{results_dir(brain)}/{_slug(conn['user'])}.md"
+    if not n:
+        line += (f" (nothing found in {', '.join(conn['share'])} in AiiDA profile {conn['profile']}: "
+                 f"check the group labels or folders, and the exporter"
+                 f"{' ' + conn['exporter'] if conn.get('exporter') else ''})")
+    return line
 
 
 def installed_exporters() -> dict[str, str]:

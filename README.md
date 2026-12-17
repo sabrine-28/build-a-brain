@@ -294,7 +294,7 @@ brain connect aiida --repo https://gitlab.example.com/my-group/my-brain.git \
 ```
 
 That saves the connection, writes your results, commits and pushes; the site rebuilds
-with them.
+with them. If it finds no runs, it says where it looked.
 
 There are two ways to say which runs to share; each takes several values, and they can
 be combined:
@@ -317,7 +317,7 @@ group or folder just submitted) push there, configure it once:
 
 ```bash
 brain connect aiida --configure --repo https://gitlab.example.com/my-group/my-brain.git \
-  --profile my-profile --user "Ada Lovelace"
+  --profile my-profile --user "Ada Lovelace" [--exporter my_tool.export:collect]
 ```
 
 This pushes only the connection (no results, and AiiDA need not be installed yet) and
@@ -1076,6 +1076,10 @@ It is called as `collect(settings, share)`, where `share` lists `group:<label>` 
 in a `columns` list (key, name, unit, group, num, dp, def). Where several installed
 packages offer one, pick it with `exporter: my_package.export:collect` on the connection in
 `brain.yml`.
+
+When `brain sync` meets a conflict in the AiiDA results files, it keeps the remote's
+copy without asking: they are written again from AiiDA at the next `brain update` or
+`brain push-results`.
 
 ### A brain's files
 
