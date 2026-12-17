@@ -11,7 +11,7 @@
   brain share <note>             make a private note (vault/private/) a normal page
   brain prune [<id>]             remove pages deleted in their source (unedited, unlinked)
   brain connect aiida ...        connect an AiiDA profile (results on the Datasets page)
-  brain push-results             refresh and push your AiiDA results, without a clone
+  brain push-results [--group G] [--dir PATH]  refresh and push your AiiDA results, without a clone
   brain sync                     share your changes and get everyone else's
   brain history                  list local update/sync checkpoints
   brain undo [--dry-run]          restore the state before the latest action
@@ -211,22 +211,23 @@ def cmd_remove(args) -> int:
 
 def cmd_connect(args) -> int:
     if args.repo:
-        for line in remote.connect(args.repo, profile=args.profile, user=args.user, share=args.share,
-                                   machine=args.machine, cid=args.id, exporter=args.exporter,
-                                   configure=args.configure):
+        for line in remote.connect(args.repo, profile=args.profile, user=args.user,
+                                   machine=args.machine, cid=args.id,
+                                   configure=args.configure, groups=args.group, dirs=args.dir):
             print(line)
         return 0
     brain = project.load(args.root)
-    print(connections.connect_aiida(brain, profile=args.profile, user=args.user, share=args.share,
-                                    machine=args.machine, cid=args.id, exporter=args.exporter))
+    print(connections.connect_aiida(brain, profile=args.profile, user=args.user,
+                                    machine=args.machine, cid=args.id,
+                                    groups=args.group, dirs=args.dir))
     return 0
 
 
 def cmd_push_results(args) -> int:
     if args.repo:
-        lines = remote.push_results(args.repo, ids=args.id, add_share=args.add_group)
+        lines = remote.push_results(args.repo, ids=args.id, groups=args.group, dirs=args.dir)
     else:
-        lines = remote.push_remembered(add_share=args.add_group)
+        lines = remote.push_remembered(groups=args.group, dirs=args.dir)
     for line in lines:
         print(line)
     return 1 if any(": ERROR " in line for line in lines) else 0
@@ -271,8 +272,7 @@ def cmd_build(args) -> int:
     recipe, base = build.load_recipe(args.target)
     recipe = build.merge(recipe, name=args.name, title=args.title, site=args.site, group=args.group,
                          repos=args.repo or [], applications=args.application or [],
-                         files=args.source or [], databases=args.database or [], user=args.user,
-                         share=args.share, machine=args.machine)
+                         files=args.source or [])
     recipe["head_nodes"] = list(recipe.get("head_nodes") or []) + list(args.head_node or [])
     if not recipe["head_nodes"] and not args.dry_run and sys.stdin.isatty():
         recipe["head_nodes"] = ask_head_nodes([])
@@ -356,6 +356,16 @@ def cmd_status(args) -> int:
     return 0
 
 
+def _share_arguments(p: argparse.ArgumentParser, when: str) -> None:
+    """--group and --dir: what to share, by AiiDA group or by the folder runs came from."""
+    p.add_argument("--group", nargs="+", action="extend", default=[], metavar="GROUP",
+                   help=f"AiiDA group(s) to share, by label, `*` matches anything ({when})")
+    p.add_argument("--dir", "--directory", dest="dir", nargs="+", action="extend", default=[],
+                   metavar="PATH", help="folder(s) runs were submitted from: shares every run "
+                   "from the materials in it, whichever group they are in (needs the workflow "
+                   "tool installed here, e.g. dftflow)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="brain", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -371,11 +381,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--application", action="append",
                    help="software whose docs/ folder is imported under Applications (repeatable)")
     p.add_argument("--source", action="append", help="local folder or file to import (repeatable)")
-    p.add_argument("--database", action="append", metavar="aiida:PROFILE",
-                   help="AiiDA profile whose results fill the Datasets page (repeatable)")
-    p.add_argument("--user", help='whose AiiDA results ("First Last"; default: git user.name)')
-    p.add_argument("--share", nargs="+", help="AiiDA groups to share")
-    p.add_argument("--machine", help="workstation name for the AiiDA results (default: this one)")
     p.add_argument("--site", help="address the site is published at (writes a GitLab Pages CI file)")
     p.add_argument("--group", help="GitLab account or group (default: `brain config group`)")
     p.add_argument("--dir", type=Path, help="local folder (default: ./<name>)")
@@ -471,14 +476,11 @@ def build_parser() -> argparse.ArgumentParser:
     a = csub.add_parser("aiida", help="an AiiDA profile; results go to the Datasets page")
     a.add_argument("--profile", required=True, help="AiiDA profile name")
     a.add_argument("--user", required=True, help='your name, as shown on the Datasets page ("First Last")')
-    a.add_argument("--share", nargs="+", default=[], help="AiiDA groups to share (optional: "
-                   "groups can be added later with `brain push-results --add-group`)")
+    _share_arguments(a, "optional: more can be shared later with `brain push-results`")
     a.add_argument("--configure", action="store_true", help="only save the connection (with --repo: "
                    "push it and remember the brain on this machine); export no results now")
     a.add_argument("--machine", help="workstation name (default: the host name)")
     a.add_argument("--id", help="short name for the connection (default: aiida-<your name>)")
-    a.add_argument("--exporter", help="your own export function, package.module:function "
-                   "(default: the built-in AiiDA export)")
     a.add_argument("--repo", metavar="URL", help="the brain's git URL: connect without a clone of "
                    "the brain (results are written, committed and pushed in one go)")
     a.set_defaults(func=cmd_connect)
@@ -488,8 +490,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", metavar="URL", help="the brain's git URL (default: every brain this "
                    "machine connected to with `brain connect aiida --repo`)")
     p.add_argument("--id", action="append", help="connection id(s) (default: this machine's)")
-    p.add_argument("--add-group", action="append", metavar="GROUP",
-                   help="also share this AiiDA group (e.g. one just submitted)")
+    _share_arguments(p, "e.g. runs just submitted, or runs that already exist")
     p.set_defaults(func=cmd_push_results)
 
     p = sub.add_parser("sync", help="share your changes and get everyone else's (git pull + push)")

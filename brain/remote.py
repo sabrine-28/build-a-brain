@@ -12,7 +12,6 @@ do not conflict.
 
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import re
 import shutil
@@ -85,17 +84,19 @@ def _cycle(url: str, apply, message: str) -> list[str]:
     return []
 
 
-def connect(url: str, *, profile: str, user: str, share: list[str], machine: str | None = None,
+def connect(url: str, *, profile: str, user: str, share: list[str] = (), machine: str | None = None,
             cid: str | None = None, exporter: str | None = None, collect=None,
-            configure: bool = False) -> list[str]:
+            configure: bool = False, groups: list[str] = (), dirs: list[str] = ()) -> list[str]:
     """Connect this machine's AiiDA profile to the brain at `url` and remember the brain here.
-    With `configure` (or no groups to share), only the connection is saved and pushed: no
+    `groups` are AiiDA group labels and `dirs` folders runs were submitted from (`share`:
+    either, as given). With `configure`, only the connection is saved and pushed: no
     results are exported, and AiiDA need not be installed yet."""
     machine = machine or socket.gethostname()
 
     def apply(brain):
         out = [connections.connect_aiida(brain, profile=profile, user=user, share=share,
-                                         machine=machine, cid=cid, exporter=exporter)]
+                                         machine=machine, cid=cid, exporter=exporter,
+                                         groups=groups, dirs=dirs)]
         conn = brain.connections()[-1]
         chosen.append(conn["id"])
         if not configure:
@@ -105,9 +106,9 @@ def connect(url: str, *, profile: str, user: str, share: list[str], machine: str
     lines = _cycle(url, apply, f"Connect AiiDA: {user} ({machine})")
     if chosen:
         settings.remember_results(url, chosen[-1])
-    return lines + [f"Remembered on this machine: `brain push-results` (with --add-group <group>, as "
-                    f"a workflow tool calls it, or from cron) now pushes to {url} and every other brain "
-                    f"this machine is connected to"] + cron_hint(url)
+    return lines + [f"Remembered on this machine: `brain push-results` (from cron, or with --group "
+                    f"<group> / --dir <folder> to share more runs) now pushes to {url} and every other "
+                    f"brain this machine is connected to"] + cron_hint(url)
 
 
 def in_container() -> bool:
@@ -131,9 +132,13 @@ def cron_hint(url: str) -> list[str]:
 
 
 def push_results(url: str, ids: list[str] | None = None, collect=None,
-                 add_share: list[str] | None = None) -> list[str]:
-    """Refresh and push this machine's results to the brain at `url`. `add_share` adds AiiDA
-    groups to the chosen connections' share lists first (e.g. a group just submitted)."""
+                 add_share: list[str] | None = None, groups: list[str] = (),
+                 dirs: list[str] = ()) -> list[str]:
+    """Refresh and push this machine's results to the brain at `url`. `groups` (AiiDA group
+    labels) and `dirs` (folders runs were submitted from) are added to the chosen
+    connections' share lists first, e.g. what was just submitted, or runs that already
+    exist; `add_share` takes either as `group:<label>` / `dir:<path>` (a bare name is a group)."""
+    targets = connections.targets_from(share=add_share, groups=groups, dirs=dirs)
     host = socket.gethostname()
 
     def apply(brain):
@@ -145,19 +150,18 @@ def push_results(url: str, ids: list[str] | None = None, collect=None,
             raise BrainError(f"no AiiDA connection for this machine ({host}) in {url}; connections: "
                              f"{known}. Use --id, or `brain connect aiida --repo {url} ...` first")
         out = []
-        for group in add_share or []:
-            for c in chosen:
-                labels = [s.partition(":")[2] for s in c.get("share", []) if s.startswith("group:")]
-                if not any(fnmatch.fnmatchcase(group, pat) for pat in labels):
-                    c.setdefault("share", []).append(f"group:{group}")
-                    out.append(f"{c['id']}: now sharing group {group}")
+        for c in chosen:
+            added = connections.add_targets(c, targets)
+            if added:
+                out.append(f"{c['id']}: now sharing {connections.describe(added)}")
         if out:
             brain.save_config()
         return out + [connections.refresh(brain, c, collect=collect) for c in chosen]
     return _cycle(url, apply, f"Results: {host}")
 
 
-def push_remembered(collect=None, add_share: list[str] | None = None) -> list[str]:
+def push_remembered(collect=None, add_share: list[str] | None = None, groups: list[str] = (),
+                    dirs: list[str] = ()) -> list[str]:
     """push_results for every brain this machine connected to with `connect --repo`."""
     entries = settings.results()
     if not entries:
@@ -170,7 +174,8 @@ def push_remembered(collect=None, add_share: list[str] | None = None) -> list[st
     for repo, ids in by_repo.items():
         try:
             out += [f"{repo}: {line}" for line in push_results(repo, ids=ids, collect=collect,
-                                                                  add_share=add_share)]
+                                                                  add_share=add_share, groups=groups,
+                                                                  dirs=dirs)]
         except BrainError as exc:
             out.append(f"{repo}: ERROR {exc}")
     return out

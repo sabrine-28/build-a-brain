@@ -145,7 +145,7 @@ def test_configure_saves_the_brain_without_groups_and_dftflow_push_works(tmp_pat
     from brain import settings
     monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
     lines = remote.connect(shared, profile="p", user="Ada", share=[], configure=True, collect=no_aiida)
-    assert any("no groups shared yet" in line for line in lines)
+    assert any("nothing shared yet" in line for line in lines)
     assert settings.results() == [{"repo": shared, "id": "aiida-ada"}]
     server = on_server(shared, tmp_path, "check")
     assert project.load(server).connection("aiida-ada")["share"] == []
@@ -182,7 +182,7 @@ def test_connect_cli_share_is_optional():
     from brain.cli import build_parser
     args = build_parser().parse_args(["connect", "aiida", "--profile", "p", "--user", "Ada",
                                       "--repo", "x", "--configure"])
-    assert args.share == [] and args.configure
+    assert args.group == [] and args.dir == [] and args.configure
 
 
 def test_connect_prints_the_cron_line(tmp_path, shared, monkeypatch):
@@ -200,3 +200,81 @@ def test_cron_line_in_a_container_runs_docker_exec_on_the_host(monkeypatch):
     assert any("docker exec abc123 bash -lc" in line for line in lines)
     assert any("HOST" in line for line in lines) and any("SSH" in line for line in lines)
     assert not any("SSH" in line for line in remote.cron_hint("git@gitlab.example.com:g/brain.git"))
+
+
+# ------------------------------------------------------------------ sharing by folder
+
+
+DFT = "dftflow.brain_export:collect"
+
+
+def test_connect_and_push_results_share_folders(tmp_path, shared, monkeypatch):
+    """--dir shares runs by the folder they were submitted from, next to --group; the export
+    comes from the workflow tool installed here, with nothing to name."""
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    monkeypatch.setattr(remote.connections, "installed_exporters", lambda: {"dftflow": DFT})
+    seen = []
+
+    def collect(settings, share):
+        seen.append(list(share))
+        return collector(3)(settings, share)
+    materials = tmp_path / "work" / "FePt"
+    remote.connect(shared, profile="p", user="Ada", groups=["g1"], dirs=[str(materials)], collect=collect)
+    conn = project.load(on_server(shared, tmp_path, "c1")).connection("aiida-ada")
+    assert conn["share"] == ["group:g1", f"dir:{materials.resolve()}"]
+    assert "exporter" not in conn                 # found where the results are written, not stored
+    # Runs that already exist in another folder: the same flags on push-results.
+    other = tmp_path / "work" / "CoPt"
+    lines = remote.push_remembered(collect=collect, dirs=[str(other), str(materials / "mp-1")],
+                                   groups=["g1"])
+    assert any(f"now sharing folder {other.resolve()}" in line for line in lines)
+    assert not any("mp-1" in line or "group g1" in line for line in lines)   # already covered
+    assert seen[-1] == ["group:g1", f"dir:{materials.resolve()}", f"dir:{other.resolve()}"]
+
+
+def test_dftflow_run_passes_folders_as_targets(tmp_path, shared, monkeypatch):
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    monkeypatch.setattr(remote.connections, "installed_exporters", lambda: {"dftflow": DFT})
+    remote.connect(shared, profile="p", user="Ada", configure=True, collect=no_aiida)
+    folder = tmp_path / "mats"
+    remote.push_remembered(collect=collector(1), add_share=["batch1", f"dir:{folder}"])
+    conn = project.load(on_server(shared, tmp_path, "c")).connection("aiida-ada")
+    assert conn["share"] == ["group:batch1", f"dir:{folder.resolve()}"]
+
+
+def test_folder_without_a_folder_export_is_refused(tmp_path, shared, monkeypatch):
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path / "cache-ada"))
+    monkeypatch.setattr(remote.connections, "installed_exporters", lambda: {})
+    with pytest.raises(BrainError, match="sharing a folder .* needs the export"):
+        remote.connect(shared, profile="p", user="Ada", dirs=[str(tmp_path)], collect=collector(1))
+    remote.connect(shared, profile="p", user="Ada", configure=True, collect=no_aiida)
+    lines = remote.push_remembered(collect=collector(1), dirs=[str(tmp_path)])
+    assert "ERROR" in lines[0] and "needs the export" in lines[0]
+
+
+def test_several_exports_must_be_picked(monkeypatch):
+    monkeypatch.setattr(remote.connections, "installed_exporters", lambda: {"a": "a:collect", "b": "b:collect"})
+    with pytest.raises(BrainError, match="several tools"):
+        remote.connections.exporter_name(None)
+    assert remote.connections.exporter_name("mine:collect") == "mine:collect"
+
+
+def test_paths_given_to_share_are_folders(tmp_path):
+    t = remote.connections.targets_from(share=["runs", str(tmp_path), "dir:./x", "custom:abc"])
+    assert t[0] == "group:runs" and t[1] == f"dir:{tmp_path.resolve()}"
+    assert t[2].startswith("dir:") and t[2].endswith("x") and t[3] == "custom:abc"
+
+
+def test_cli_group_and_dir_flags():
+    from brain.cli import build_parser
+    args = build_parser().parse_args(["push-results", "--group", "g1", "g2", "--directory", "/w/a",
+                                      "--dir", "/w/b"])
+    assert args.group == ["g1", "g2"] and args.dir == ["/w/a", "/w/b"]
+    args = build_parser().parse_args(["connect", "aiida", "--profile", "p", "--user", "Ada",
+                                      "--dir", "/w/a", "--group", "g"])
+    assert args.dir == ["/w/a"] and args.group == ["g"]
+    for gone in (["connect", "aiida", "--profile", "p", "--user", "A", "--share", "g"],
+                 ["connect", "aiida", "--profile", "p", "--user", "A", "--exporter", "m:f"],
+                 ["push-results", "--add-group", "g"]):
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(gone)

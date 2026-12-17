@@ -42,10 +42,6 @@ def app_repo(tmp_path):
     return repo
 
 
-def fake_collect(settings_, share):
-    return {"user": settings_["user"], "processes": [{"pk": 7, "label": "run", "status": "finished"}]}
-
-
 # ------------------------------------------------------------------ new source kinds
 
 
@@ -94,12 +90,17 @@ def test_settings_set_and_show(tmp_path):
 def test_command_line_adds_to_and_overrides_the_recipe(tmp_path, wiki, app_repo):
     (tmp_path / "r.yml").write_text(yaml.safe_dump({"name": "a", "title": "A", "sources": [{"url": "proj.wiki"}]}))
     recipe, base = build.load_recipe(str(tmp_path / "r.yml"))
-    merged = build.merge(recipe, name="b", repos=[str(app_repo)], databases=["aiida:p"], share=["g"], user="Ada L")
+    merged = build.merge(recipe, name="b", repos=[str(app_repo)])
     r = build.resolve(merged, base)
     assert r["name"] == "b" and r["title"] == "A"
     assert [s["folder"] for s in r["sources"]] == ["proj", "my-tool"]
     assert r["sources"][0]["url"] == str(wiki.resolve())                 # relative to the recipe
-    assert r["connections"] == [{"kind": "aiida", "profile": "p", "user": "Ada L", "share": ["g"]}]
+
+
+
+def test_recipe_connections_are_refused(tmp_path):
+    with pytest.raises(BrainError, match="brain connect aiida --repo"):
+        build.resolve({"name": "b", "connections": [{"kind": "aiida", "profile": "p"}]}, tmp_path)
 
 
 def test_recipe_needs_a_name_and_distinct_folders(tmp_path, wiki):
@@ -124,8 +125,8 @@ def test_build_everything_locally(tmp_path, wiki, app_repo):
     recipe = build.merge({"name": "team-brain", "title": "Team brain",
                           "sources": [{"url": str(wiki), "folder": "team-wiki", "label": "Team wiki", "wiki_urls": [URL]}],
                           "applications": [{"url": str(app_repo), "path": "docs"}]},
-                         files=[str(pdf)], databases=["aiida:prof"], share=["my-runs"], user="Ada Lovelace")
-    lines = build.build(recipe, tmp_path, push=False, collect=fake_collect)
+                         files=[str(pdf)])
+    lines = build.build(recipe, tmp_path, push=False)
     root = tmp_path / "team-brain"
     b = project.load(root)
     assert b.title == "Team brain"
@@ -133,7 +134,6 @@ def test_build_everything_locally(tmp_path, wiki, app_repo):
     assert (root / "vault" / "team-wiki" / "Guides" / "Getting-started.md").is_file()
     assert (root / "vault" / "applications" / "my-tool" / "usage.md").is_file()
     assert "[my-tool](applications/my-tool/index.md)" in (root / "vault" / "applications" / "index.md").read_text()
-    assert (root / "vault" / "database" / "aiida" / "ada-lovelace.json").is_file()
     home = (root / "vault" / "index.md").read_text()
     assert "[Team wiki](team-wiki/index.md)" in home and "[Applications](applications/index.md)" in home
     assert "[Database](database/index.md)" in home

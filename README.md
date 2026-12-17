@@ -290,15 +290,30 @@ brain's git URL can be on GitLab or GitHub):
 ```bash
 pip install "build-a-brain[aiida] @ git+https://github.com/sabrine-28/build-a-brain.git"
 brain connect aiida --repo https://gitlab.example.com/my-group/my-brain.git \
-  --profile my-profile --user "Ada Lovelace" --share my-aiida-group
+  --profile my-profile --user "Ada Lovelace" --group my-aiida-group
 ```
 
 That saves the connection, writes your results, commits and pushes; the site rebuilds
 with them.
 
-**No group to share yet?** `--share` is optional. To only point this machine at a brain, so
-that later runs of your workflow tool (which call `brain push-results --add-group <group>`)
-push there, configure it once:
+There are two ways to say which runs to share; each takes several values, and they can
+be combined:
+
+- `--group <label>`: the runs in an AiiDA group (`*` matches anything).
+- `--dir <path>` (or `--directory`): the runs submitted from a folder or below it,
+  whichever group they are in, for people who reuse a group name in several folders.
+  AiiDA has no folders of its own: the workflow tool that submitted the runs records the
+  folder on each one, and its export finds them again. A tool installed on this machine
+  offers its export under the `build_a_brain.exporters` entry point (dftflow does), and
+  build-a-brain uses it without being told. The built-in export reads groups only, so
+  `--dir` is refused when no such tool is installed.
+
+The same `--group` and `--dir` flags on `brain push-results` add runs later, including
+runs that already exist; a folder already shared covers the folders below it.
+
+**Nothing to share yet?** `--group`/`--dir` are optional. To only point this machine at a
+brain, so that later runs of your workflow tool (which call `brain push-results` with the
+group or folder just submitted) push there, configure it once:
 
 ```bash
 brain connect aiida --configure --repo https://gitlab.example.com/my-group/my-brain.git \
@@ -308,7 +323,7 @@ brain connect aiida --configure --repo https://gitlab.example.com/my-group/my-br
 This pushes only the connection (no results, and AiiDA need not be installed yet) and
 remembers the brain in your personal settings. Run it again with another `--repo` to add
 another brain: `brain push-results` pushes to all of them. Running it again for the same
-brain updates the profile or name and keeps the groups it already shares. Check it with
+brain updates the profile or name and keeps the groups and folders it already shares. Check it with
 `cat ~/.config/build-a-brain/config.yml` (a `results:` entry per brain).
 Both forms end by printing the crontab line below for this machine, with the full path to
 `brain` (cron's `PATH` rarely has it), or the host-side `docker exec` line when run inside a
@@ -767,8 +782,7 @@ pages above; `brain update` writes the Brain and contents pages again if they ar
 brain build my-brain \
   --repo https://gitlab.example.com/my-group/my-project.wiki.git \
   --application https://github.com/me/my-tool.git \
-  --source ~/papers/review.pdf \
-  --database aiida:my-profile --share my-group
+  --source ~/papers/review.pdf
 ```
 
 | Option | Recipe key | What it adds |
@@ -778,7 +792,6 @@ brain build my-brain \
 | `--repo` | `sources:` | A wiki or repository: its pages go into `vault/brain/`, every other file into `vault/raw/` |
 | `--application` | `applications:` | Docs of software the team uses, under `applications/<name>/`: the repository's `docs/` folder if it has one (its README becomes the application's page), else all of it. `path:` picks another folder; `path: .` takes all of it |
 | `--source` | `sources:` | A local folder or file. On the command line a file goes under `files/<name>/` |
-| `--database aiida:<profile> --share <group>` | `connections:` | An AiiDA profile for the Datasets page (where AiiDA is installed) |
 | `--site` | `site:` | Where the site is published; also writes the GitLab Pages CI file |
 | `--group` | `gitlab_group:` | Another account or group than your setting |
 | `--no-push` | | Build on your computer only |
@@ -790,8 +803,9 @@ brain build my-brain \
 | | `mirror: true` (per source) | Always follow the source: edits here are overwritten, pages deleted there are removed |
 | | `search_suggestions:` | Words offered under the search box on the home page |
 
-The command line wins for name, title, site and group; sources and connections from both
-are added together. Local paths in a recipe are relative to the recipe file. A source can
+The command line wins for name, title, site and group; sources from both are added
+together. AiiDA results are not part of `brain build`: connect them afterwards, where
+AiiDA runs, with `brain connect aiida --repo <the brain's git URL>` (step 7). Local paths in a recipe are relative to the recipe file. A source can
 also have `branch:`, `label:`, `id:`, `path:` and `exclude:`.
 
 `exclude`: `Page` leaves out one page, `Folder/` a whole folder (a page named like the
@@ -830,10 +844,10 @@ brain sync
 | `brain add <url or folder> --node <node> [--mirror]` | Imports with every page in that node (a flat brain; in a folder brain, into `vault/nodes/<node>/<folder>/`); `--mirror` makes the source always win (see below) |
 | `brain prune [<id>] [--dry-run]` | Removes pages deleted in their source that were not edited here, are not linked from other pages and have no typed connections; lists the rest and why. Undo with `brain undo` |
 | `brain remove <id>` | Forgets a source. Its pages stay in the brain |
-| `brain connect aiida --profile P --user "First Last" [--share <group>...]` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
+| `brain connect aiida --profile P --user "First Last" [--group G...] [--dir PATH...]` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
 | `brain connect aiida --repo <url> ...` | The same without a clone: connects, writes the results, commits and pushes |
-| `brain connect aiida --configure --repo <url> --profile P --user "First Last"` | Only saves the connection and remembers the brain on this machine; groups come later with `brain push-results --add-group` (a workflow tool can call it after submitting runs) |
-| `brain push-results [--repo <url>] [--add-group G]` | Refreshes and pushes this machine's AiiDA results to every brain it is connected to (or one), without a clone (e.g. from cron); `--add-group` shares another group first |
+| `brain connect aiida --configure --repo <url> --profile P --user "First Last"` | Only saves the connection and remembers the brain on this machine; groups and folders come later with `brain push-results --group` or `--dir` (a workflow tool can call it after submitting runs) |
+| `brain push-results [--repo <url>] [--group G...] [--dir PATH...]` | Refreshes and pushes this machine's AiiDA results to every brain it is connected to (or one), without a clone (e.g. from cron); `--group`/`--dir` share more runs first, by AiiDA group or by the folder they were submitted from |
 | `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again |
 | `brain check` | Checks that every link and reviewed connection resolves, connections have a type and a reason, and pages have titles. Fails if not; the CI file runs it before building the site |
 | `brain site [--serve]` | Builds the website into `public/`: a top-bar tab per vault folder, the graph home page, the Datasets dashboard |
@@ -1032,7 +1046,7 @@ What `brain runner` and its script do, for other setups:
 In a cloned brain, each person connects their own profile, where it runs:
 
 ```bash
-brain connect aiida --profile my-profile --user "Ada Lovelace" --share my-group
+brain connect aiida --profile my-profile --user "Ada Lovelace" --group my-group
 brain update        # writes vault/datasets/aiida/ada-lovelace.json and .md
 brain sync
 ```
@@ -1042,16 +1056,26 @@ brain sync
 history, no other pages). The connection is remembered in your personal settings, so
 `brain push-results` needs no arguments; it refreshes this machine's connections (`--id`
 picks others), pushes only when something changed, and tries again if someone pushed in
-between. A tool can call `brain push-results --add-group <group>` after submitting runs. The Datasets list (`index.json`) is written by `brain site`, never
+between. A tool can call `brain push-results --group <group>` or `--dir <folder>` after submitting runs. The Datasets list (`index.json`) is written by `brain site`, never
 committed, so people pushing results never conflict.
 
 The built-in export lists every process in the shared groups: label, process type,
 state, dates, computer, the formula of a structure input, and scalar outputs (numbers and
 strings, including the top level of Dict outputs). The Datasets dashboard shows them with
-filters, a column chooser, CSV download and a Python snippet. To export other columns,
-point the connection at your own function, `--exporter my_package.export:collect`,
-called as `collect(settings, share)`; it returns the same structure and may describe its
-columns in a `columns` list (key, name, unit, group, num, dp, def).
+filters, a column chooser, CSV download and a Python snippet. To export other columns
+(or to read folders), a package offers its own function under the `build_a_brain.exporters`
+entry point, and it is used wherever that package is installed:
+
+```toml
+[project.entry-points."build_a_brain.exporters"]
+my-tool = "my_package.export:collect"
+```
+
+It is called as `collect(settings, share)`, where `share` lists `group:<label>` and
+`dir:<absolute path>` entries; it returns the same structure and may describe its columns
+in a `columns` list (key, name, unit, group, num, dp, def). Where several installed
+packages offer one, pick it with `exporter: my_package.export:collect` on the connection in
+`brain.yml`.
 
 ### A brain's files
 
