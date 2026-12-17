@@ -435,6 +435,39 @@ def test_a_changed_harvested_file_is_listed_until_its_note_is_updated(brain_dir,
     assert "report.pdf" not in again()
 
 
+def test_private_files_stay_out_of_the_shared_lock(brain_dir, wiki):
+    # brain.lock is committed: what brain remembers about vault/private/ goes to
+    # .brain/private.lock on this computer, and still works (a changed private file is listed)
+    import json
+    flattened(brain_dir, wiki)
+    v = brain_dir / "vault"
+    (v / "private").mkdir(exist_ok=True)
+    (v / "private" / "draft.pdf").write_bytes(b"%PDF-1.4 first")
+    note = v / "private" / "Draft.md"
+    note.write_text("---\ntitle: Draft\nprivate: true\nharvested_from: private/draft.pdf\n---\n\nSummary.\n",
+                    encoding="utf-8")
+
+    def again():
+        structure.refresh(project.load(brain_dir))
+        return (brain_dir / "knowledge" / "tasks.md").read_text(encoding="utf-8")
+    again()
+    assert "private/" not in (brain_dir / "brain.lock").read_text(encoding="utf-8")
+    local = json.loads((brain_dir / ".brain" / "private.lock").read_text(encoding="utf-8"))
+    assert "private/draft.pdf" in local["harvested"] and "private/Draft.md" in local["pages"]
+    assert "private/draft.pdf" in project.load(brain_dir).lock["harvested"]   # merged back on load
+    (v / "private" / "draft.pdf").write_bytes(b"%PDF-1.4 second")
+    assert "`private/draft.pdf` changed" in again()
+    assert "private/" not in (brain_dir / "brain.lock").read_text(encoding="utf-8")
+    # an older brain.lock that still names private files: moved out on the next save
+    lock = json.loads((brain_dir / "brain.lock").read_text(encoding="utf-8"))
+    lock["harvested"]["private/old.pdf"] = {"file": "x", "note": "y"}
+    (brain_dir / "brain.lock").write_text(json.dumps(lock), encoding="utf-8")
+    b = project.load(brain_dir)
+    b.save_lock()
+    assert "private/" not in (brain_dir / "brain.lock").read_text(encoding="utf-8")
+    assert "private/old.pdf" in json.loads((brain_dir / ".brain" / "private.lock").read_text())["harvested"]
+
+
 def test_notes_follow_raw_folders_and_folders_never_change_nodes(brain_dir, wiki):
     import json
     from brain.cli import main

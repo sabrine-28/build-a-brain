@@ -1056,9 +1056,14 @@ brain.yml        settings: title, site address (base_url), sources, connections
 brain.lock       what was last imported from each source (written only by brain)
 vault/           the pages: an Obsidian vault and the site's content
 .gitlab-ci.yml   publishes the site with GitLab Pages (brain runner / --site)
-.brain/          local cache: source clones, the runner setup script (not committed)
+.brain/          local cache: source clones, the runner setup script, private.lock (not committed)
 public/          the built site (not committed)
 ```
+
+`brain.lock` is shared, so it never names files in `vault/private/`: what brain remembers
+about them (a note's fingerprint, its suggested nodes, a harvested file) is kept in
+`.brain/private.lock` on your computer. An older `brain.lock` that still lists private
+files has them moved out the next time brain writes it.
 
 ## Licence
 
