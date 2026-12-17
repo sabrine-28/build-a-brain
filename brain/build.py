@@ -11,14 +11,12 @@ A recipe has the same keys as a brain's brain.yml, plus the brain's `name`:
                   exclude: pages "Page", folders "Folder/", patterns "Drafts/*")
     applications  docs of software the team uses (same keys; folder applications/<name>;
                   a repository's docs/ folder by default, `path: .` for all of it)
-    connections   AiiDA profiles for the Datasets page    (kind: aiida, profile, user, share,
-                  exporter)
 
-Command-line values for name, title, site and group win over the recipe; sources,
-applications and connections from both are added together.
+Command-line values for name, title, site and group win over the recipe; sources and
+applications from both are added together. AiiDA results are connected afterwards, on the
+machine where AiiDA runs: `brain connect aiida --repo <the new brain's git URL> ...`.
 
-Steps: brain init; import each source (brain add); connect each database (brain connect,
-and its results if AiiDA is installed here); a home page listing the folders; a CI file
+Steps: brain init; import each source (brain add); a home page listing the folders; a CI file
 that publishes the site if `site` is set; then a push to <gitlab>/<group>/<name>.git,
 which creates the GitLab project. If any step fails before the push, the new folder is
 removed and nothing is created on GitLab.
@@ -29,13 +27,12 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import socket
 import stat
 from pathlib import Path
 
 import yaml
 
-from brain import connections, gitsync, project, settings, sources, structure
+from brain import gitsync, project, settings, sources, structure
 from brain.init import init
 from brain.project import BrainError, git
 
@@ -74,13 +71,6 @@ applications:                          # docs of software you use, under Applica
   - url: https://github.com/me/my-tool.git
     # path: docs                       # the default when the repository has docs/; . for all of it
     label: My tool
-
-connections:                           # AiiDA results on the Datasets page
-  - kind: aiida
-    profile: my-profile
-    user: First Last
-    share: [my-group]                  # AiiDA groups
-    # exporter: my_package.export:collect   # optional: your own export function
 """
 
 
@@ -104,7 +94,7 @@ def load_recipe(target: str | None) -> tuple[dict, Path]:
 
 
 def merge(recipe: dict, *, name=None, title=None, site=None, group=None, repos=(), applications=(),
-          files=(), databases=(), user=None, share=None, machine=None) -> dict:
+          files=()) -> dict:
     out = dict(recipe)
     for key, value in (("name", name), ("title", title), ("site", site), ("gitlab_group", group)):
         if value:
@@ -112,16 +102,6 @@ def merge(recipe: dict, *, name=None, title=None, site=None, group=None, repos=(
     out["sources"] = list(recipe.get("sources") or []) + [{"url": u} for u in repos] \
         + [{"url": f, "folder": f"files/{sources.default_folder(f)}"} for f in files]
     out["applications"] = list(recipe.get("applications") or []) + [{"url": u} for u in applications]
-    conns = list(recipe.get("connections") or [])
-    for db in databases:
-        kind, _, profile = db.rpartition(":")
-        if kind not in ("", "aiida"):
-            raise BrainError(f"--database {db}: only AiiDA is supported (aiida:<profile>)")
-        if not share:
-            raise BrainError("--database needs --share <AiiDA group>")
-        conns.append({"kind": "aiida", "profile": profile, "user": user or _git_user(),
-                      "share": list(share), **({"machine": machine} if machine else {})})
-    out["connections"] = conns
     return out
 
 
@@ -158,19 +138,10 @@ def resolve(recipe: dict, base: Path) -> dict:
                 raise BrainError(f"two sources go into vault/{item['folder']}/; give one a `folder:`")
             folders.add(item["folder"])
             entries.append(item)
-    conns = []
-    for c in recipe.get("connections") or []:
-        c = dict(c)
-        if c.get("kind", "aiida") != "aiida":
-            raise BrainError(f"connection kind {c.get('kind')!r} is not supported (only aiida)")
-        missing = [k for k in ("profile", "share") if not c.get(k)]
-        if missing:
-            raise BrainError(f"an AiiDA connection in the recipe has no {', '.join(missing)}")
-        c["user"] = c.get("user") or _git_user()
-        c["share"] = [c["share"]] if isinstance(c["share"], str) else list(c["share"])
-        conns.append(c)
-    return {**recipe, "name": name, "title": recipe.get("title") or name,
-            "sources": entries, "connections": conns}
+    if recipe.get("connections"):
+        raise BrainError("`connections:` is not a recipe key: build the brain, then connect AiiDA "
+                         "where it runs, with `brain connect aiida --repo <the brain's git URL> ...`")
+    return {**recipe, "name": name, "title": recipe.get("title") or name, "sources": entries}
 
 
 def remote_for(recipe: dict) -> str | None:
@@ -190,8 +161,6 @@ def describe(recipe: dict, folder: Path, remote: str | None) -> list[str]:
     for s in recipe["sources"]:
         extra = f" ({s['path']})" if s.get("path") else ""
         out.append(f"  vault/{s['folder']}/  <- {s['url']}{extra}")
-    for c in recipe["connections"]:
-        out.append(f"  Datasets <- AiiDA profile {c['profile']} ({c['user']}), shares {', '.join(c['share'])}")
     for item in recipe.get("head_nodes") or []:
         n = structure.parse_node(item)
         out.append(f"  head node vault/nodes/{n['name']}/  {n['description']}")
@@ -202,7 +171,7 @@ def describe(recipe: dict, folder: Path, remote: str | None) -> list[str]:
 
 
 def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = True,
-          dry_run: bool = False, collect=None) -> list[str]:
+          dry_run: bool = False) -> list[str]:
     recipe = resolve(recipe, base)
     folder = (folder or Path.cwd() / recipe["name"]).expanduser().resolve()
     remote = remote_for(recipe) if push else None
@@ -242,16 +211,6 @@ def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = 
             if s.get("place"):
                 brain.source(s["id"])["place"] = dict(s["place"])
                 brain.save_config()
-        for c in recipe["connections"]:
-            out.append(connections.connect_aiida(brain, profile=c["profile"], user=c["user"], share=c["share"],
-                                                 machine=c.get("machine") or socket.gethostname(),
-                                                 cid=c.get("id"), exporter=c.get("exporter")))
-            brain = project.load(folder)
-            conn = brain.connections()[-1]
-            try:
-                out.append(connections.refresh(brain, conn, collect=collect))
-            except BrainError as exc:
-                out.append(f"NOTE    {exc}")
         if recipe.get("head_nodes"):
             # place rules, attachments beside their pages, the contents list, related pages
             out += structure.refresh(project.load(folder))
@@ -400,13 +359,6 @@ def _unique(sid: str, ids: set) -> str:
         out, n = f"{sid}-{n}", n + 1
     ids.add(out)
     return out
-
-
-def _git_user() -> str:
-    name = git(Path.cwd(), "config", "user.name").stdout.strip()
-    if not name:
-        raise BrainError("say whose AiiDA results these are with --user \"First Last\" (or `user:`)")
-    return name
 
 
 def _remove(folder: Path) -> None:
