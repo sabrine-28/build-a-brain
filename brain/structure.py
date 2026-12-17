@@ -6,9 +6,9 @@
       contents/         a directory of the brain, its list written by `brain update`
                         (folder name: `paths.contents` in brain.yml)
       database/         the Database page and AiiDA results (`paths.database`)
-      sources/          files dropped in for an AI assistant to harvest (PDF, Excel, slides):
-                        not a page or tab on the site; each harvested file gets a note in a
-                        head node that links to it
+      raw/              files dropped in for an AI assistant to harvest (PDF, Excel, slides):
+                        never pages; each harvested file gets a note in a head node that
+                        links to it
       inbox/            pages not yet placed in a head node
     AGENTS.md           instructions for any AI assistant (CLAUDE.md etc. only point to it)
     knowledge/tasks.md  what needs judgement, written by `brain update` (not committed)
@@ -40,7 +40,8 @@ from brain.links import find_targets, is_external, split_anchor
 from brain.pages import GENERATED_RE, set_block, split_front_matter
 from brain.project import Brain, BrainError
 
-NODES, SOURCES, INBOX = "nodes", "sources", "inbox"
+NODES, SOURCES, INBOX = "nodes", "raw", "inbox"
+OLD_SOURCES = "sources"  # where brains kept material before vault/raw/; brain update moves it
 TASKS = "knowledge/tasks.md"
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 TASK_LIMIT = 30
@@ -172,7 +173,7 @@ def configure(brain: Brain, new: list) -> list[str]:
     keep = brain.vault / SOURCES / ".gitkeep"
     if not keep.exists():
         _write(keep, "")
-        out.append("vault/sources/ created: drop in PDFs, spreadsheets or slides to harvest")
+        out.append("vault/raw/ created: drop in PDFs, spreadsheets or slides to harvest")
     for rel, text in agent_files().items():
         path = brain.root / rel
         if not path.exists():
@@ -302,10 +303,11 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
     from brain import flat
     if flat.is_flat(brain):
         return flat.refresh(brain, dry_run=dry_run, silent=silent)
+    moved = [] if dry_run else flat.old_sources_into_raw(brain)
     nodes = head_nodes(brain)
     if not nodes:
-        return []
-    pre = [] if dry_run else apply_paths(brain)
+        return moved
+    pre = moved + ([] if dry_run else apply_paths(brain))
     from brain import moves, upstream
     placed = moves.config_moves(brain)
     if placed:
@@ -544,7 +546,7 @@ apply to any AI assistant (Claude, Copilot, Codex, Gemini, ...). Pages are Markd
   directory of the brain. Its list is written by `brain update`.
 - The Database page (`vault/database/` by default; `paths.database`): results from
   connected databases. Leave it.
-- `vault/sources/`: files people drop in to be harvested (PDF, Excel, slides). They are
+- `vault/raw/`: files people drop in to be harvested (PDF, Excel, slides). They are
   not pages; each one gets a source note in a head node.
 - `vault/inbox/`: pages not yet placed.
 - Attachments (images, scripts) are moved by `brain update` into a `files/` folder beside
@@ -569,8 +571,8 @@ When asked to update the brain:
      nodes' descriptions in `brain.yml` and the page itself ("Best fit" is only a hint),
      and move it with `brain move <page> nodes/<node>/<sub-folder>/`. Never move files
      by hand: `brain move` keeps links and updates working.
-   - **Files to harvest**: for each file in `vault/sources/`, write a source note in the
-     head node it belongs to. Front matter: `title`, `harvested_from: sources/<file>`.
+   - **Files to harvest**: for each file in `vault/raw/`, write a source note in the
+     head node it belongs to. Front matter: `title`, `harvested_from: raw/<file>`.
      Body: a link to the file, a short summary, and key values, each with the page it is
      on. Quote numbers exactly as the file gives them.
    - **New head nodes**: move the pages that belong in a new head node into it.
@@ -593,7 +595,7 @@ for AI assistants: leave them for a person.
 
 - Never edit between `<!-- brain:... start -->` and `<!-- brain:... end -->`: those
   sections are rewritten by `brain update`.
-- Never edit `brain.lock`, or anything in `vault/sources/`.
+- Never edit `brain.lock`, or anything in `vault/raw/`.
 - Links are written from the vault root, e.g. `[Server setup](nodes/infrastructure/Server-setup.md)`.
 - "Related" lists are suggestions from shared words, not facts. When answering
   questions from the brain, cite the page you read and quote numbers from it.

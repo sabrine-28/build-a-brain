@@ -32,7 +32,7 @@ def test_configure_creates_the_layout(brain_dir, wiki):
     assert list(b.config)[:3] == ["title", "base_url", "head_nodes"]
     v = brain_dir / "vault"
     assert "title: Materials" in (v / "nodes" / "materials" / "index.md").read_text()
-    assert (v / "contents" / "index.md").is_file() and (v / "sources" / ".gitkeep").is_file()
+    assert (v / "contents" / "index.md").is_file() and (v / "raw" / ".gitkeep").is_file()
     assert "head node" in (brain_dir / "AGENTS.md").read_text()
     assert (brain_dir / "CLAUDE.md").read_text() == "@AGENTS.md\n"
     assert "AGENTS.md" in (brain_dir / ".github" / "copilot-instructions.md").read_text()
@@ -56,7 +56,7 @@ def test_refresh_writes_guide_lists_related_and_tasks(brain_dir, wiki):
     moves.move(b, "team-wiki/Workflows", "nodes/workflows/")
     (v / "nodes" / "materials" / "FePt.md").write_text("---\ntitle: FePt\n---\nFePt alloys: magnetic anisotropy of FePt.\n")
     (v / "nodes" / "materials" / "FePt-MAE.md").write_text("---\ntitle: FePt MAE\n---\nMagnetic anisotropy of FePt alloys, convergence.\n")
-    (v / "sources" / "paper.pdf").write_bytes(b"%PDF")
+    (v / "raw" / "paper.pdf").write_bytes(b"%PDF")
     out = structure.refresh(project.load(brain_dir))
     assert out[0].startswith("head nodes: 3")
     guide = (v / "contents" / "index.md").read_text()
@@ -68,7 +68,7 @@ def test_refresh_writes_guide_lists_related_and_tasks(brain_dir, wiki):
     assert "## Related" in fept and "nodes/materials/FePt-MAE.md" in fept
     tasks = (brain_dir / "knowledge" / "tasks.md").read_text()
     assert "`team-wiki/Software.md`" in tasks and "Best fit:" in tasks
-    assert "`sources/paper.pdf`" in tasks
+    assert "`raw/paper.pdf`" in tasks
     assert "**Software**" in tasks            # a head node with no pages yet
     assert "`nodes/" not in tasks.split("## Files to harvest")[0]   # placed pages aren't tasks
     # a second run changes nothing
@@ -80,12 +80,12 @@ def test_refresh_writes_guide_lists_related_and_tasks(brain_dir, wiki):
 def test_harvested_file_leaves_the_task_list(brain_dir, wiki):
     configured(brain_dir, wiki)
     v = brain_dir / "vault"
-    (v / "sources" / "paper.pdf").write_bytes(b"%PDF")
+    (v / "raw" / "paper.pdf").write_bytes(b"%PDF")
     (v / "nodes" / "materials" / "paper.md").write_text(
-        "---\ntitle: Paper\nharvested_from: sources/paper.pdf\n---\n[PDF](sources/paper.pdf)\n")
+        "---\ntitle: Paper\nharvested_from: raw/paper.pdf\n---\n[PDF](raw/paper.pdf)\n")
     structure.refresh(project.load(brain_dir))
     tasks = (brain_dir / "knowledge" / "tasks.md").read_text()
-    assert "sources/paper.pdf" not in tasks.split("## Files to harvest")[1].split("##")[0]
+    assert "raw/paper.pdf" not in tasks.split("## Files to harvest")[1].split("##")[0]
 
 
 def test_text_above_generated_sections_is_kept(brain_dir, wiki):

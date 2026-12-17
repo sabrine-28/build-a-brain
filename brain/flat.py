@@ -235,13 +235,14 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
         raise BrainError("give the brain its head nodes first: `brain build --configure "
                          "--head-node \"name: what belongs there\"`")
     head_names = {n["name"] for n in heads}
-    keep_tops = {structure.contents_dir(brain), structure.database_dir(brain), PRIVATE}
+    # vault/raw/ (files to harvest) stays as it is; attachments join it
+    keep_tops = {structure.contents_dir(brain), structure.database_dir(brain), PRIVATE, FILES}
     files = sorted(moves._files(brain))
-    # vault/sources/ (files to harvest) joins the attachments in vault/raw/
+    # vault/sources/ (where brains kept files to harvest before vault/raw/) joins vault/raw/
     movable = [f for f in files if f != "index.md" and f.split("/", 1)[0] not in keep_tops
-               and f != f"{structure.SOURCES}/.gitkeep"]
-    if any(f.split("/", 1)[0] in (BRAIN, FILES) for f in movable):
-        raise BrainError(f"vault/{BRAIN}/ or vault/{FILES}/ already exists: move it aside first")
+               and f != f"{structure.OLD_SOURCES}/.gitkeep"]
+    if any(f.split("/", 1)[0] == BRAIN for f in movable):
+        raise BrainError(f"vault/{BRAIN}/ already exists: move it aside first")
 
     names = Names(files)
     names.reserve(BRAIN_PAGE)
@@ -334,10 +335,10 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
                 if front.get(k) and str(front[k]).lstrip("/") in mapping}
         if keys:
             (brain.vault / path).write_text(set_front(text, **keys), encoding="utf-8", newline="\n")
-    keep = brain.vault / structure.SOURCES / ".gitkeep"
+    keep = brain.vault / structure.OLD_SOURCES / ".gitkeep"
     if keep.is_file():
         keep.unlink()
-        _remove_empty(brain.vault / structure.SOURCES)
+        _remove_empty(brain.vault / structure.OLD_SOURCES)
 
     # brain.yml: flat, and `place` rules that named a folder now name its node. Other rules
     # are kept as written ("projects/Alpha": Alpha, under projects; created by brain update).
@@ -376,6 +377,26 @@ def _remove_empty(path) -> None:
         _remove_empty(child)
     if not any(path.iterdir()):
         path.rmdir()
+
+
+def old_sources_into_raw(brain: Brain) -> list[str]:
+    """Files dropped into vault/sources/ (where brains kept them before vault/raw/) join raw/,
+    in any brain; links follow."""
+    from brain import moves, structure
+    old = brain.vault / structure.OLD_SOURCES
+    if not old.is_dir():
+        return []
+    names = Names(moves._files(brain))
+    mapping = {f.relative_to(brain.vault).as_posix(): None for f in sorted(old.rglob("*"))
+               if f.is_file() and f.name != ".gitkeep"}
+    mapping = {f: names.file(f) for f in mapping}
+    out = []
+    if mapping:
+        moves.apply_moves(brain, mapping)
+        out.append(f"{len(mapping)} files moved from vault/{structure.OLD_SOURCES}/ to vault/{FILES}/")
+    (old / ".gitkeep").unlink(missing_ok=True)
+    _remove_empty(old)
+    return out
 
 
 def _ignore(brain: Brain, rel: str, why: str) -> None:
@@ -639,19 +660,7 @@ def ensure_pages(brain: Brain) -> list[str]:
     if not (brain.vault / FILES).is_dir():
         keep.parent.mkdir(parents=True, exist_ok=True)
         keep.write_text("", encoding="utf-8")
-    # files dropped into vault/sources/ (the folder brains used to have for this) join raw/
-    from brain import moves
-    old = brain.vault / structure.SOURCES
-    if old.is_dir():
-        names = Names(moves._files(brain))
-        mapping = {f.relative_to(brain.vault).as_posix(): None for f in sorted(old.rglob("*"))
-                   if f.is_file() and f.name != ".gitkeep"}
-        mapping = {f: names.file(f) for f in mapping}
-        if mapping:
-            moves.apply_moves(brain, mapping)
-            out.append(f"{len(mapping)} files moved from vault/{structure.SOURCES}/ to vault/{FILES}/")
-        (old / ".gitkeep").unlink(missing_ok=True)
-        _remove_empty(old)
+    out += old_sources_into_raw(brain)
     agents = brain.root / "AGENTS.md"
     if agents.is_file() and agents.read_text(encoding="utf-8") == structure.AGENTS:
         agents.write_text(AGENTS, encoding="utf-8", newline="\n")  # the stock one, for folders
