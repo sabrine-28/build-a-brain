@@ -3,7 +3,8 @@
     brain.yml    settings people write: title, sources, connections
     brain.lock   what `brain` last imported from each source (written only by brain)
     vault/       the brain itself: Markdown pages, an Obsidian vault and the site's content
-    .brain/      local cache (source clones, the Quartz build folder); never committed
+    .brain/      local cache (source clones, the Quartz build folder, private.lock: brain.lock's
+                 entries for vault/private/); never committed
     public/      the built site; never committed
 """
 
@@ -20,6 +21,8 @@ CONFIG = "brain.yml"
 LOCK = "brain.lock"
 VAULT = "vault"
 CACHE = ".brain"
+PRIVATE_FOLDER = "private"                # vault/private/: git-ignored notes
+PRIVATE_LOCK = f"{CACHE}/private.lock"    # brain.lock's entries for them, on this computer only
 
 
 class BrainError(Exception):
@@ -61,8 +64,43 @@ class Brain:
         (self.root / CONFIG).write_text(text, encoding="utf-8", newline="\n")
 
     def save_lock(self) -> None:
-        text = json.dumps(self.lock, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+        shared, private = split_private(self.lock)
+        text = json.dumps(shared, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
         (self.root / LOCK).write_text(text, encoding="utf-8", newline="\n")
+        path = self.root / PRIVATE_LOCK
+        if private:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(private, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
+                            encoding="utf-8", newline="\n")
+        elif path.is_file():
+            path.unlink()
+
+
+def _is_private(key) -> bool:
+    return isinstance(key, str) and key.lstrip("/").startswith(PRIVATE_FOLDER + "/")
+
+
+def split_private(lock: dict) -> tuple[dict, dict]:
+    """brain.lock is shared; what brain remembers about files in vault/private/ (a note's
+    fingerprint, its suggested nodes, a harvested file) would name them there, and differ
+    from one person to the next. Entries keyed by a `private/...` path, in any table, go to
+    .brain/private.lock on this computer instead."""
+    shared, private = {}, {}
+    for name, table in lock.items():
+        if isinstance(table, dict) and any(_is_private(k) for k in table):
+            shared[name] = {k: v for k, v in table.items() if not _is_private(k)}
+            private[name] = {k: v for k, v in table.items() if _is_private(k)}
+        else:
+            shared[name] = table
+    return shared, private
+
+
+def merge_private(lock: dict, private: dict) -> dict:
+    for name, table in private.items():
+        if isinstance(table, dict):
+            merged = lock.get(name) if isinstance(lock.get(name), dict) else {}
+            lock[name] = {**merged, **{k: v for k, v in table.items() if _is_private(k)}}
+    return lock
 
 
 CONFIG_HEADER = """\
@@ -115,6 +153,12 @@ def load(root: Path | None = None) -> Brain:
         raise BrainError(f"{CONFIG} must be a mapping")
     lock_path = root / LOCK
     lock = json.loads(lock_path.read_text(encoding="utf-8")) if lock_path.is_file() else {}
+    private_path = root / PRIVATE_LOCK
+    if private_path.is_file():
+        try:
+            merge_private(lock, json.loads(private_path.read_text(encoding="utf-8")))
+        except (ValueError, AttributeError):
+            pass   # a damaged local file: brain rebuilds it on the next update
     return Brain(root, config, lock)
 
 
