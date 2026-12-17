@@ -684,6 +684,10 @@ Set colours in one of the two files: if both set the same colour, `custom.scss` 
 downloaded Quartz theme goes in `custom.scss` (`brain site --customize <theme>.scss`).
 `brain` never changes colours in your files.
 
+`custom.scss` normally starts with `@use "./base.scss";`, which loads the site's main styles
+(layout, fonts, text). A file without that line, such as a theme written as plain CSS, is
+built with it added at the top, so the site keeps its layout; your file is left as it is.
+
 In `site/quartz.layout.ts`:
 
 ```ts

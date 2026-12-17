@@ -173,6 +173,7 @@ def prepare(brain: Brain, src: Path) -> Path:
         if mine.is_file() and _sha(mine.read_bytes()) != _sha((src / rel).read_bytes()):
             shutil.copyfile(mine, dest / rel)
             print(f"Using {mine.relative_to(brain.root) if mine.is_relative_to(brain.root) else mine}", flush=True)
+    _keep_base_styles(dest / SITE_FILES["custom.scss"])
     for ext in ("svg", "png"):   # the brain's own logo, top left
         logo = own / f"logo.{ext}"
         if logo.is_file():
@@ -328,6 +329,20 @@ def _set(text: str, key: str, value: str) -> str:
     if n != 1:
         _note(f"{key} in quartz.config.ts")
     return new
+
+
+BASE_STYLES = re.compile(r"""^\s*@(use|import)\s+["'](\./)?_?base(\.scss)?["']""", re.M)
+
+
+def _keep_base_styles(scss: Path) -> None:
+    """custom.scss is where the site's main styles (layout, fonts, text) are loaded, by its
+    first line `@use "./base.scss";`. A theme brought in without that line would leave the
+    site half-styled, so it is added to the build's copy (the brain's own file is left as is)."""
+    text = scss.read_text(encoding="utf-8")
+    if not BASE_STYLES.search(text):
+        scss.write_text('@use "./base.scss";\n\n' + text, encoding="utf-8", newline="\n")
+        print("NOTE    site/custom.scss does not load the main styles: building with "
+              '`@use "./base.scss";` added at the top', flush=True)
 
 
 def _note(what: str) -> None:
