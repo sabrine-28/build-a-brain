@@ -118,6 +118,7 @@ def test_flatten_a_brain_made_before_head_nodes(brain_dir, wiki):
 def test_raw_holds_attachments_and_files_to_harvest(brain_dir, wiki):
     folder_brain(brain_dir, wiki)
     v = brain_dir / "vault"
+    (v / "sources").mkdir(exist_ok=True)                 # a brain from before vault/raw/
     (v / "sources" / "review.pdf").write_bytes(b"%PDF-1.4 review")
     (v / "sources" / "old.pdf").write_bytes(b"%PDF-1.4 old")
     (v / "nodes" / "workflows" / "Old-note.md").write_text(

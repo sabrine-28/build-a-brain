@@ -604,7 +604,7 @@ meets one. `brain undo` puts everything back at any step.
    brain flatten
    ```
 
-   Every page moves into `vault/brain/` and every other file (attachments, and `vault/sources/`) into `vault/raw/`; links,
+   Every page moves into `vault/brain/` and every other file (attachments, and anything left in an old `vault/sources/`) into `vault/raw/`, where files to harvest already are; links,
    `brain.lock` (so `brain update` keeps refreshing pages from their source) and
    `knowledge/relationships.json` follow. Folders under `vault/nodes/` become nodes, with
    the pages in them as members; the rules above give the other pages their nodes; pages
@@ -946,7 +946,7 @@ vault/
   nodes/<name>/     one folder per head node: all part of the one brain (the Brain tab)
   contents/         a directory of the brain (its list is written by brain update)
   database/         the Database page and AiiDA results
-  sources/          files to harvest (PDF, Excel, slides): not pages; each gets a note
+  raw/              files to harvest (PDF, Excel, slides): not pages; each gets a note
   inbox/            pages not yet placed (new imports land here)
 AGENTS.md           instructions for any AI assistant (CLAUDE.md etc. only point to it)
 knowledge/tasks.md  what needs judgement, written by brain update (not committed)
@@ -961,7 +961,7 @@ With head nodes, `brain update` also:
 - moves attachments (images, scripts, a wiki's uploads) outside the head nodes into a
   `files/` folder beside the pages that use them, links following; no AI assistant needed;
 - writes `knowledge/tasks.md`: pages outside the head nodes (with the best-fitting head
-  node), files in `sources/` without a note, new head nodes with no pages yet, and
+  node), files in `raw/` without a note, new head nodes with no pages yet, and
   attachments no page uses.
 
 Folder names are set in `brain.yml`:

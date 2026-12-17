@@ -397,7 +397,7 @@ def build_parser() -> argparse.ArgumentParser:
                    "Database page and AiiDA results (default database; older brains: datasets)")
     p.add_argument("--configure", action="store_true",
                    help="for an existing brain (here, or the folder given): add head nodes and "
-                        "create what they need: their pages, the contents page, sources/ and AGENTS.md")
+                        "create what they need: their pages, the contents page, raw/ and AGENTS.md")
     p.set_defaults(func=cmd_build)
 
     p = sub.add_parser("init", help="create a new, empty brain (here only)")
