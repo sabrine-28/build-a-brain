@@ -735,12 +735,24 @@ body { --secondary: #c0392b; }   /* the accent: links, the graph's colours */
 
 Write `body`, not `:root`, to override the accent: a theme sets it on `body`.
 
+If `site/custom.scss` already has styles of your own (more than the default), `--theme`
+says so: they stay on top, so you get a mix of the theme and your own fonts, colours and
+layout. To see the theme alone, delete `site/custom.scss`; the next build writes the
+default again.
+
 What to know:
 
 - **Needs Node 22+ and a network connection the first time.** `@quartz-themes/core` is
   installed once into `~/.cache/build-a-brain/quartz-themes-core`, and each theme is cached
   in `~/.cache/build-a-brain/quartz-themes` for 24 hours (builds then work offline). The
   cache is safe to delete. Set `BUILD_A_BRAIN_CACHE` to keep it elsewhere.
+- **A pinned version, installed without its scripts.** brain installs one exact version of
+  `@quartz-themes/core` (`THEME_VERSION` in `brain/site.py`) with `npm install --ignore-scripts`,
+  so a new release is only used once build-a-brain moves to it, and nothing it ships runs at
+  install time.
+- **What a theme can fetch.** Only the theme's name goes out when it is downloaded; your
+  notes never do. Some themes load fonts or images from the internet when the site is opened,
+  which tells that host a page was viewed. A private brain gets a note about this.
 - **The accent follows the theme.** `--secondary` (links, the home graph's colours) is set
   to the theme's accent colour (`--text-accent`), so the graph is recoloured too.
 - **Themes are written for Obsidian.** Most convert well, but some details can differ, such

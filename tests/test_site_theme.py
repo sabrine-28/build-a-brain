@@ -94,3 +94,51 @@ def test_base_import_is_only_taken_out_when_it_is_the_import(brain_dir):
     assert strip("", "@use './base';\na{}") == "a{}"
     assert strip("", '@use "./base.scss" as *;\na{}') == "a{}"
     assert strip("", '@use "./other.scss";\n') == '@use "./other.scss";\n'
+
+
+def test_setting_a_theme_says_when_custom_scss_has_styles_of_its_own(brain_dir):
+    b = project.load(brain_dir)
+    site.ensure_site_files(b)
+    b.save_lock()
+    assert "on top of the theme" not in site.set_theme(project.load(brain_dir), "Minimal")   # the default
+    custom = brain_dir / "site" / "custom.scss"
+    custom.write_text('@use "./base.scss";\n\n// mine\n/* still nothing */\n')
+    assert not site.own_styles(project.load(brain_dir))
+    custom.write_text('@use "./base.scss";\n\na { color: red; }\n')
+    out = site.set_theme(project.load(brain_dir), "Minimal")
+    assert "on top of the theme" in out and "delete site/custom.scss" in out
+    custom.unlink()                                          # deleting it brings the default back
+    site.ensure_site_files(project.load(brain_dir))
+    assert not site.own_styles(project.load(brain_dir))
+
+
+def test_a_private_brain_is_told_what_a_theme_may_load(brain_dir):
+    b = project.load(brain_dir)
+    assert "internet" not in site.set_theme(b, "Minimal")
+    b.config["private"] = True
+    assert "internet" in site.set_theme(b, "Minimal")
+
+
+def test_the_theme_package_is_pinned_and_installed_without_scripts(tmp_path, monkeypatch):
+    monkeypatch.setenv("BUILD_A_BRAIN_CACHE", str(tmp_path))
+    monkeypatch.setattr(site.shutil, "which", lambda name: "/usr/bin/npm")
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        core = tmp_path / "quartz-themes-core" / "node_modules" / "@quartz-themes" / "core"
+        (core / "dist").mkdir(parents=True, exist_ok=True)
+        (core / "dist" / "index.js").write_text("")
+        (core / "package.json").write_text('{"version": "%s"}' % site.THEME_VERSION)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(site.subprocess, "run", fake_run)
+    assert site.THEME_VERSION[0].isdigit()                   # an exact version, not a range
+    site._theme_package()
+    assert "--ignore-scripts" in calls[0] and f"{site.THEME_PACKAGE}@{site.THEME_VERSION}" in calls[0]
+    site._theme_package()
+    assert len(calls) == 1                                   # installed once
+    core = tmp_path / "quartz-themes-core" / "node_modules" / "@quartz-themes" / "core"
+    (core / "package.json").write_text('{"version": "3.2.0"}')
+    site._theme_package()
+    assert len(calls) == 2                                   # another version is replaced
