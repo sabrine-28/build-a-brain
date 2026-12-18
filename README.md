@@ -294,7 +294,7 @@ brain connect aiida --repo https://gitlab.example.com/my-group/my-brain.git \
 ```
 
 That saves the connection, writes your results, commits and pushes; the site rebuilds
-with them.
+with them. If it finds no runs, it says where it looked.
 
 There are two ways to say which runs to share; each takes several values, and they can
 be combined:
@@ -317,7 +317,7 @@ group or folder just submitted) push there, configure it once:
 
 ```bash
 brain connect aiida --configure --repo https://gitlab.example.com/my-group/my-brain.git \
-  --profile my-profile --user "Ada Lovelace"
+  --profile my-profile --user "Ada Lovelace" [--exporter my_tool.export:collect]
 ```
 
 This pushes only the connection (no results, and AiiDA need not be installed yet) and
@@ -638,6 +638,7 @@ published site (built by CI) looks the same as yours:
 |---|---|---|
 | `title` | The site's name, top left and in the browser tab | `title: Our team's brain` |
 | `base_url` | Where the site is published, without `https://` | `base_url: my-group.github.io/my-brain` |
+| `theme` | An Obsidian community theme for the site (see [Themes](#themes)). `brain site --theme` writes it | `theme: Pink Muted Rose` |
 | `head_nodes` | The brain's top-level nodes (see [A flat brain](#a-flat-brain)) | |
 | `tabs` | The tabs in the top bar: how many, their names, their order and the page each opens (a path in `vault/`, without `.md`). Without it: Brain, Contents and Database | see below |
 | `sidebar` | `nodes` (default): the sidebar and breadcrumbs follow nodes; `directories`: the folders under `vault/brain/` | `sidebar: directories` |
@@ -661,7 +662,7 @@ opens.
 
 | File | What it changes |
 |---|---|
-| `custom.scss` | Colours, fonts and anything else in CSS. A theme from [quartz-themes](https://github.com/saberzero1/quartz-themes) is a `custom.scss`: `brain site --customize <theme>.scss` |
+| `custom.scss` | Your own colours, fonts and anything else in CSS, applied on top of a [theme](#themes) if there is one: `brain site --customize <file>.scss` |
 | `quartz.config.ts` | Quartz's settings: the `theme` section's colours and fonts, analytics, plugins |
 | `quartz.layout.ts` | What is on each page: the sidebar's search and explorer, the local graph, the table of contents, backlinks, breadcrumbs. Also the top bar and the home page, below |
 | `logo.svg` or `logo.png` | The logo top left (optional; without one, the built-in mark): `brain site --customize logo.png` |
@@ -695,9 +696,75 @@ Where they are set, each overriding the one before, so your files always win:
 :root[saved-theme="dark"] { --secondary: #ff7b6b; --tertiary: #ffb36b; }  /* dark mode */
 ```
 
-Set colours in one of the two files: if both set the same colour, `custom.scss` wins. A
-downloaded Quartz theme goes in `custom.scss` (`brain site --customize <theme>.scss`).
-`brain` never changes colours in your files.
+Set colours in one of the two files: if both set the same colour, `custom.scss` wins.
+For a whole theme, see [Themes](#themes). `brain` never changes colours in your files.
+
+#### Themes
+
+`brain site --theme "<name>"` gives the site an Obsidian community theme, with
+[`@quartz-themes/core`](https://github.com/saberzero1/quartz-themes) converting the theme
+for Quartz each time the site is built:
+
+```bash
+brain site --theme "Pink Muted Rose"     # saved as `theme:` in brain.yml
+brain site --serve                       # look at it
+brain site --theme none                  # back to Quartz's own colours
+```
+
+`<name>` is a theme's name in [Obsidian's theme list](https://community.obsidian.md/themes).
+Capitals, spaces and dashes do not matter: `"Pink Muted Rose"` and `pink-muted-rose` are the
+same theme. It can also be `owner/repo` (a theme outside the list, e.g.
+`kepano/obsidian-minimal`), a URL to a `theme.css`, or the path of a `theme.css` (relative to
+the brain). Because the theme is in `brain.yml`, CI builds use it too.
+
+Themes are not taken from the quartz-themes repository's `themes/` folder. The plugin looks the
+name up in Obsidian's own list of community themes
+([`community-css-themes.json`](https://github.com/obsidianmd/obsidian-releases/blob/master/community-css-themes.json))
+and downloads the theme's real `theme.css`, from the
+[Obsidian theme archive](https://github.com/saberzero1/obsidian-theme-archive) (which keeps
+every published version, so a site keeps building if a theme is later removed) or else from the
+theme's own repository.
+
+Your own CSS goes on top of a theme: put it in a file and run
+`brain site --customize my-overrides.scss` (it replaces `site/custom.scss`), or edit
+`site/custom.scss`. It is applied after the theme, so it wins:
+
+```scss
+body { --secondary: #c0392b; }   /* the accent: links, the graph's colours */
+```
+
+Write `body`, not `:root`, to override the accent: a theme sets it on `body`.
+
+If `site/custom.scss` already has styles of your own (more than the default), `--theme`
+says so: they stay on top, so you get a mix of the theme and your own fonts, colours and
+layout. To see the theme alone, delete `site/custom.scss`; the next build writes the
+default again.
+
+What to know:
+
+- **Needs Node 22+ and a network connection the first time.** `@quartz-themes/core` is
+  installed once into `~/.cache/build-a-brain/quartz-themes-core`, and each theme is cached
+  in `~/.cache/build-a-brain/quartz-themes` for 24 hours (builds then work offline). The
+  cache is safe to delete. Set `BUILD_A_BRAIN_CACHE` to keep it elsewhere.
+- **A pinned version, installed without its scripts.** brain installs one exact version of
+  `@quartz-themes/core` (`THEME_VERSION` in `brain/site.py`) with `npm install --ignore-scripts`,
+  so a new release is only used once build-a-brain moves to it, and nothing it ships runs at
+  install time.
+- **What a theme can fetch.** Only the theme's name goes out when it is downloaded; your
+  notes never do. Some themes load fonts or images from the internet when the site is opened,
+  which tells that host a page was viewed. A private brain gets a note about this.
+- **The accent follows the theme.** `--secondary` (links, the home graph's colours) is set
+  to the theme's accent colour (`--text-accent`), so the graph is recoloured too.
+- **Themes are written for Obsidian.** Most convert well, but some details can differ, such
+  as spacing in notes and fonts a theme picks by operating system.
+- **Light and dark.** A theme with only one mode still shows the light/dark button.
+- **Not the same as downloading a theme file.** The `themes/<name>/_index.scss` files in
+  the quartz-themes repository are an older, frozen format for Quartz 4. Copied into
+  `custom.scss` they keep their fonts but not their colours, so use `--theme` instead.
+
+How it works: Quartz 4's own styles do not use CSS layers, but `@quartz-themes/core` expects
+them to be in a layer named `quartz-base` below its own. With a theme, a build puts them there
+(`componentResources.ts`), then the theme, then `site/custom.scss`.
 
 `custom.scss` normally starts with `@use "./base.scss";`, which loads the site's main styles
 (layout, fonts, text). A file without that line, such as a theme written as plain CSS, is
@@ -851,6 +918,8 @@ brain sync
 | `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again |
 | `brain check` | Checks that every link and reviewed connection resolves, connections have a type and a reason, and pages have titles. Fails if not; the CI file runs it before building the site |
 | `brain site [--serve]` | Builds the website into `public/`: a top-bar tab per vault folder, the graph home page, the Datasets dashboard |
+| `brain site --theme <name>` | Gives the site an Obsidian community theme (saved in `brain.yml`); `--theme none` removes it. See [Themes](#themes) |
+| `brain site --customize <file>` | Uses your own `.scss` or `.css` as `site/custom.scss`, or a `quartz.config.ts`, `quartz.layout.ts` or logo |
 | `brain site --ci <address>` | Writes the GitLab Pages CI file for publishing at that address |
 | `brain runner [--executor shell] [--site <address>]` | Gives the brain its own GitLab runner: prints a checklist and writes a setup script for the runner's machine |
 | `brain status` | Sources, connections and unshared changes |
@@ -1076,6 +1145,10 @@ It is called as `collect(settings, share)`, where `share` lists `group:<label>` 
 in a `columns` list (key, name, unit, group, num, dp, def). Where several installed
 packages offer one, pick it with `exporter: my_package.export:collect` on the connection in
 `brain.yml`.
+
+When `brain sync` meets a conflict in the AiiDA results files, it keeps the remote's
+copy without asking: they are written again from AiiDA at the next `brain update` or
+`brain push-results`.
 
 ### A brain's files
 

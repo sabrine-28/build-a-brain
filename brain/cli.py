@@ -313,8 +313,13 @@ def cmd_site(args) -> int:
         print(build.runner_steps(remote, args.ci))
         print("Run `brain sync` to share the CI file.")
         return 0
-    if args.customize:
-        print("\n".join(site.customize(brain, args.customize)))
+    if args.customize or args.theme:
+        lines = []
+        if args.theme:
+            lines.append(site.set_theme(brain, args.theme))
+        if args.customize:
+            lines += site.customize(brain, args.customize)
+        print("\n".join(lines))
         return 0
     print(site.build(brain, serve=args.serve, port=args.port))
     return 0
@@ -511,6 +516,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--customize", nargs="+", metavar="FILE", help="use these files for the site: a .scss or "
                    ".css file (e.g. a Quartz theme) replaces site/custom.scss, a quartz.config.ts or "
                    "quartz.layout.ts the brain's copy, a .svg or .png becomes the logo")
+    p.add_argument("--theme", metavar="NAME", help="use an Obsidian community theme (e.g. \"Pink Muted Rose\"; "
+                   "also owner/repo, a URL or a theme.css path), converted for Quartz at build time by "
+                   "@quartz-themes/core; saved in brain.yml. `--theme none` removes it. Your site/custom.scss "
+                   "(see --customize) is applied on top")
     p.add_argument("--ci", metavar="ADDRESS", help="instead of building: write the GitLab Pages CI file "
                    "for publishing at ADDRESS, and show how to give the brain a runner")
     p.set_defaults(func=cmd_site)

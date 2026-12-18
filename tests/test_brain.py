@@ -220,6 +220,19 @@ def test_connect_and_refresh_aiida(brain_dir, tmp_path):
     assert "| 1 | relax |  |  | finished |  |" in (folder / "ada-lovelace.md").read_text()
 
 
+def test_target_kinds():
+    assert connections._target("my-runs") == "group:my-runs"
+    assert connections._target("group:a/b") == "group:a/b"
+    assert connections._target("dir:/x/y") == "dir:/x/y"
+    assert connections._target("/not/here/materials").startswith("dir:")
+
+
+def test_refresh_says_why_nothing_was_found(brain_dir):
+    conn = {"id": "aiida-ada", "kind": "aiida", "profile": "p", "user": "Ada", "share": ["group:x"]}
+    out = connections.refresh(project.load(brain_dir), conn, collect=lambda s, t: {"processes": []})
+    assert "nothing found in group:x in AiiDA profile p" in out
+
+
 def test_connect_replaces_same_id(brain_dir):
     b = project.load(brain_dir)
     connections.connect_aiida(b, profile="p1", user="Ada", share=["g1"])
@@ -272,6 +285,46 @@ def test_sync_conflict_then_resolve(brain_dir, tmp_path):
     gitsync.sync(project.load(bob))
     gitsync.sync(project.load(brain_dir))
     assert (brain_dir / "vault" / "index.md").read_text() == "both homes\n"
+
+
+def _results_conflict(brain_dir, tmp_path):
+    """Ada pushes her results from one copy, then edits them in another: both changed
+    the same lines of vault/database/aiida/ada.json."""
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    project.git(brain_dir, "remote", "add", "origin", str(remote), check=True)
+    results = Path("vault") / connections.results_dir(project.load(brain_dir)) / "ada.json"
+    (brain_dir / results).parent.mkdir(parents=True, exist_ok=True)
+    (brain_dir / results).write_text('{"updated": "10:00"}\n')
+    gitsync.sync(project.load(brain_dir))
+    pusher = clone(remote, tmp_path / "pusher")      # e.g. brain push-results' hidden copy
+    (pusher / results).write_text('{"updated": "10:02"}\n')
+    project.git(pusher, "commit", "-qam", "Connect AiiDA: Ada", check=True)
+    project.git(pusher, "push", "-q", "origin", "main", check=True)
+    (brain_dir / results).write_text('{"updated": "10:01"}\n')
+    return results
+
+
+def test_sync_keeps_remote_results_on_conflict(brain_dir, tmp_path):
+    results = _results_conflict(brain_dir, tmp_path)
+    (brain_dir / "vault" / "a.md").write_text("from ada\n")
+    out = gitsync.sync(project.load(brain_dir))
+    assert any("kept the remote copy of 1 AiiDA results files" in line for line in out)
+    assert out[-1] == "pushed"
+    assert (brain_dir / results).read_text() == '{"updated": "10:02"}\n'
+    assert project.git(brain_dir, "status", "--porcelain").stdout == ""
+    bob = clone(tmp_path / "remote.git", tmp_path / "bob")
+    assert (bob / "vault" / "a.md").read_text() == "from ada\n"
+
+
+def test_sync_finishes_merge_left_by_results_conflict(brain_dir, tmp_path):
+    """A merge stopped on results files by an older brain sync finishes without markers."""
+    results = _results_conflict(brain_dir, tmp_path)
+    project.git(brain_dir, "commit", "-qam", "ada", check=True)
+    assert project.git(brain_dir, "pull", "--no-rebase", "--no-edit", "origin", "main").returncode != 0
+    out = gitsync.sync(project.load(brain_dir))
+    assert any("kept the remote copy" in line for line in out)
+    assert (brain_dir / results).read_text() == '{"updated": "10:02"}\n'
 
 
 def test_sync_without_remote(brain_dir):
