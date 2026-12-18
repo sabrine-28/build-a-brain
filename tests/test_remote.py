@@ -98,7 +98,7 @@ def test_repo_that_is_not_a_brain(tmp_path, monkeypatch):
         remote.connect(str(tmp_path / "nowhere.git"), profile="p", user="Ada", share=["g"])
 
 
-def test_site_writes_the_datasets_list_and_keeps_it_out_of_git(tmp_path):
+def test_site_writes_the_datasets_list_and_untracks_an_older_committed_copy(tmp_path):
     init(tmp_path / "b")
     b = project.load(tmp_path / "b")
     folder = b.vault / "database" / "aiida"
@@ -109,9 +109,11 @@ def test_site_writes_the_datasets_list_and_keeps_it_out_of_git(tmp_path):
     git(b.root, "commit", "-q", "-m", "an older brain committed the list")
     site._datasets_manifest(b)
     assert json.loads((folder / "index.json").read_text()) == {"files": ["ada.json"]}
-    assert "vault/database/aiida/index.json" in (b.root / ".gitignore").read_text().splitlines()
+    # left on disk (so Quartz's build can still copy it in), but no longer tracked
     tracked = project.git(b.root, "ls-files", "vault/database/aiida").stdout.split()
     assert tracked == ["vault/database/aiida/ada.json"]
+    # and not added to .gitignore: that would also hide it from Quartz's build
+    assert "vault/database/aiida/index.json" not in (b.root / ".gitignore").read_text().splitlines()
 
 
 def test_connect_remembers_and_push_results_needs_no_repo(tmp_path, shared, monkeypatch):

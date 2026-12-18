@@ -128,19 +128,16 @@ def build(brain: Brain, serve: bool = False, port: int = 8080) -> str:
 
 
 def _datasets_manifest(brain: Brain) -> None:
-    """Write the Datasets list for the build, and keep it out of git."""
+    """Write the Datasets list for the build. Not kept out of git with `.gitignore`:
+    Quartz's glob respects it, so an ignored file would never reach the built site.
+    `brain sync` excludes it from commits instead (gitsync.py)."""
     from brain.connections import results_dir, write_manifest
+    from brain.project import git
     folder = brain.vault / results_dir(brain)
     if not folder.is_dir():
         return
     write_manifest(folder)
     rel = f"vault/{results_dir(brain)}/index.json"
-    ignore = brain.root / ".gitignore"
-    text = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
-    if rel not in text.splitlines():
-        lines = text.rstrip("\n") + "\n# The Datasets list, written by `brain site`\n" + rel + "\n"
-        ignore.write_text(lines, encoding="utf-8", newline="\n")
-    from brain.project import git
     if git(brain.root, "ls-files", "--error-unmatch", rel).returncode == 0:
         git(brain.root, "rm", "--quiet", "--cached", rel)  # committed by an older version
 

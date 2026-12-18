@@ -15,8 +15,6 @@ public/
 vault/.obsidian/workspace*.json
 vault/.obsidian/cache
 vault/.trash/
-# The Datasets list, written by `brain site`
-vault/database/aiida/index.json
 # Written by `brain update`
 knowledge/tasks.md
 """
