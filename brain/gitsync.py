@@ -8,12 +8,17 @@ When two people changed the same lines of a page, git cannot choose. The pull th
 stops, the page holds both versions between `<<<<<<<` and `>>>>>>>` markers, and
 nothing is pushed. Edit the page to keep what you want, remove the markers, and run
 `brain sync` again: it finishes the merge and pushes.
+
+AiiDA results files (<database folder>/aiida/) are the exception: they are written again
+from AiiDA every time (`brain update`, `brain push-results`), so a conflict there keeps
+the remote's copy without asking, and the next refresh brings the person's own up to date.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 
+from brain import project
 from brain.project import Brain, BrainError, git
 
 MARKER = "<<<<<<< "
@@ -30,6 +35,7 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bo
 
     merging = git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0
     if merging:
+        out += _keep_remote_results(brain)
         left = [f for f in _conflicted(brain) if MARKER in _read(root / f)]
         if left:
             raise BrainError("still unresolved (remove the <<<<<<< ======= >>>>>>> markers):\n  "
@@ -65,14 +71,19 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bo
         before = git(root, "rev-parse", "HEAD").stdout.strip()
         pull = git(root, "pull", "--no-rebase", "--no-edit", "origin", branch)
         if pull.returncode != 0:
+            kept = _keep_remote_results(brain)
+            out += kept
             files = _conflicted(brain)
-            if files:
+            if kept and not files:
+                git(root, "commit", "--quiet", "--no-edit", check=True)
+            elif files:
                 raise BrainError(
                     "someone else changed the same lines; both versions are now in:\n  "
                     + "\n  ".join(files)
                     + "\nKeep what you want, remove the <<<<<<< ======= >>>>>>> markers, "
                       "then run `brain sync` again. Nothing was pushed.")
-            raise BrainError(f"git pull failed:\n{(pull.stderr or pull.stdout).strip()}")
+            else:
+                raise BrainError(f"git pull failed:\n{(pull.stderr or pull.stdout).strip()}")
         after = git(root, "rev-parse", "HEAD").stdout.strip()
         if before != after:
             got = git(root, "diff", "--name-only", before, after).stdout.split()
@@ -87,6 +98,23 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bo
 
 def _conflicted(brain: Brain) -> list[str]:
     return [f for f in git(brain.root, "diff", "--name-only", "--diff-filter=U").stdout.split("\n") if f]
+
+
+def _keep_remote_results(brain: Brain) -> list[str]:
+    """Resolve conflicts in AiiDA results files by keeping the remote's copy: they are
+    regenerated from AiiDA, so neither side holds anything the next refresh won't."""
+    from brain import connections
+    prefix = f"{project.VAULT}/{connections.results_dir(brain)}/"
+    files = [f for f in _conflicted(brain) if f.startswith(prefix)]
+    for f in files:
+        if git(brain.root, "checkout", "--theirs", "--", f).returncode == 0:
+            git(brain.root, "add", "--", f, check=True)
+        else:  # deleted on the remote
+            git(brain.root, "rm", "--quiet", "--", f, check=True)
+    if not files:
+        return []
+    return [f"kept the remote copy of {len(files)} AiiDA results files (they are written again "
+            f"from AiiDA at the next `brain update` or `brain push-results`)"]
 
 
 def _read(path) -> str:
