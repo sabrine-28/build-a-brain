@@ -41,6 +41,7 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bo
             raise BrainError("still unresolved (remove the <<<<<<< ======= >>>>>>> markers):\n  "
                              + "\n  ".join(left))
         git(root, "add", "-A", check=True)
+        _exclude_datasets_manifest(brain)
         git(root, "commit", "--quiet", "--no-edit", check=True)
         out.append("merge finished")
 
@@ -51,6 +52,7 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bo
         kept, _unreadable = licences.keep_private(brain)  # nor published papers that are not open access
         out += [] if silent else kept
     git(root, "add", "-A", check=True)
+    _exclude_datasets_manifest(brain)
     leaked = [f for f in git(root, "diff", "--cached", "--name-only").stdout.split("\n")
               if f.startswith(f"vault/{flat.PRIVATE}/")]
     if leaked and flat.is_flat(brain):
@@ -94,6 +96,18 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bo
                          f"{(push.stderr or push.stdout).strip()}")
     ahead = "pushed" if out else "nothing to share; already up to date"
     return out + [ahead]
+
+
+def _exclude_datasets_manifest(brain: Brain) -> None:
+    """Keep the generated Datasets list out of commits. Not done via .gitignore:
+    Quartz's build respects .gitignore too, so an ignored manifest would never
+    reach the built site (see brain.site._datasets_manifest)."""
+    from brain.connections import results_dir
+    folder = brain.vault / results_dir(brain)
+    if not folder.is_dir():
+        return
+    manifest = f"vault/{results_dir(brain)}/index.json"
+    git(brain.root, "reset", "--quiet", "--", manifest)
 
 
 def _conflicted(brain: Brain) -> list[str]:

@@ -332,6 +332,20 @@ def test_sync_without_remote(brain_dir):
         gitsync.sync(project.load(brain_dir))
 
 
+def test_sync_excludes_the_datasets_manifest_even_when_not_gitignored(brain_dir, tmp_path):
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    project.git(brain_dir, "remote", "add", "origin", str(remote), check=True)
+    folder = brain_dir / "vault" / "database" / "aiida"
+    folder.mkdir(parents=True)
+    (folder / "ada.json").write_text("{}")
+    site._datasets_manifest(project.load(brain_dir))  # writes vault/database/aiida/index.json
+    gitsync.sync(project.load(brain_dir))
+    tracked = project.git(brain_dir, "ls-files", "vault/database/aiida").stdout.split()
+    assert tracked == ["vault/database/aiida/ada.json"]
+    assert (folder / "index.json").is_file()  # left on disk for Quartz's build to copy in
+
+
 # ------------------------------------------------------------------ site
 
 

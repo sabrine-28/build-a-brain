@@ -98,7 +98,7 @@ def test_repo_that_is_not_a_brain(tmp_path, monkeypatch):
         remote.connect(str(tmp_path / "nowhere.git"), profile="p", user="Ada", share=["g"])
 
 
-def test_site_writes_the_datasets_list_and_keeps_it_out_of_git(tmp_path):
+def test_site_writes_the_datasets_list_and_untracks_an_older_committed_copy(tmp_path):
     init(tmp_path / "b")
     b = project.load(tmp_path / "b")
     folder = b.vault / "database" / "aiida"
@@ -109,9 +109,29 @@ def test_site_writes_the_datasets_list_and_keeps_it_out_of_git(tmp_path):
     git(b.root, "commit", "-q", "-m", "an older brain committed the list")
     site._datasets_manifest(b)
     assert json.loads((folder / "index.json").read_text()) == {"files": ["ada.json"]}
-    assert "vault/database/aiida/index.json" in (b.root / ".gitignore").read_text().splitlines()
+    # left on disk (so Quartz's build can still copy it in), but no longer tracked
     tracked = project.git(b.root, "ls-files", "vault/database/aiida").stdout.split()
     assert tracked == ["vault/database/aiida/ada.json"]
+    # and not added to .gitignore: that would also hide it from Quartz's build
+    assert "vault/database/aiida/index.json" not in (b.root / ".gitignore").read_text().splitlines()
+
+
+def test_a_brain_that_ignored_the_datasets_list_gets_it_back_on_the_site(tmp_path):
+    init(tmp_path / "b")
+    b = project.load(tmp_path / "b")
+    ignore = b.root / ".gitignore"
+    rel = "vault/database/aiida/index.json"
+    ignore.write_text(ignore.read_text() + f"{site.MANIFEST_NOTE}\n{rel}\n")   # an older build's line
+    folder = b.vault / "database" / "aiida"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "ada.json").write_text("{}")
+    site._datasets_manifest(b)
+    assert rel not in ignore.read_text() and site.MANIFEST_NOTE not in ignore.read_text()
+    assert rel in (b.root / ".git" / "info" / "exclude").read_text().splitlines()
+    status = project.git(b.root, "status", "--porcelain", "--untracked-files=all").stdout
+    assert "index.json" not in status                     # git leaves it alone
+    site._datasets_manifest(b)                            # a second build changes nothing
+    assert (b.root / ".git" / "info" / "exclude").read_text().splitlines().count(rel) == 1
 
 
 def test_connect_remembers_and_push_results_needs_no_repo(tmp_path, shared, monkeypatch):

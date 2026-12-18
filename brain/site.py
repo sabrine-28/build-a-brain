@@ -128,6 +128,9 @@ def build(brain: Brain, serve: bool = False, port: int = 8080) -> str:
     return f"Site built in {out}"
 
 
+MANIFEST_NOTE = "# The Datasets list, written by `brain site`"
+
+
 # ---- Obsidian themes (@quartz-themes/core) -------------------------------------------------
 #
 # `theme:` in brain.yml (or `brain site --theme NAME`) names an Obsidian community theme.
@@ -270,19 +273,35 @@ def _version(package: Path) -> str | None:
 
 
 def _datasets_manifest(brain: Brain) -> None:
-    """Write the Datasets list for the build, and keep it out of git."""
+    """Write the Datasets list for the build. Not kept out of git with `.gitignore`:
+    Quartz's glob respects it, so an ignored file would never reach the built site. It is
+    listed in .git/info/exclude instead (git reads it, Quartz does not), and `brain sync`
+    leaves it out of commits too (gitsync.py)."""
     from brain.connections import results_dir, write_manifest
+    from brain.project import git
     folder = brain.vault / results_dir(brain)
     if not folder.is_dir():
         return
     write_manifest(folder)
     rel = f"vault/{results_dir(brain)}/index.json"
+    # brains built by an older version have it in .gitignore, which hid it from the site
     ignore = brain.root / ".gitignore"
-    text = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
-    if rel not in text.splitlines():
-        lines = text.rstrip("\n") + "\n# The Datasets list, written by `brain site`\n" + rel + "\n"
-        ignore.write_text(lines, encoding="utf-8", newline="\n")
-    from brain.project import git
+    if ignore.is_file():
+        lines = ignore.read_text(encoding="utf-8").splitlines()
+        kept = [line for line in lines if line.strip() not in (rel, MANIFEST_NOTE)]
+        if kept != lines:
+            ignore.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
+            print(f"{rel} taken out of .gitignore, so the site's Datasets page lists the runs again",
+                  flush=True)
+    found = git(brain.root, "rev-parse", "--git-path", "info/exclude")
+    if found.returncode == 0 and found.stdout.strip():
+        exclude = Path(found.stdout.strip())
+        exclude = exclude if exclude.is_absolute() else brain.root / exclude
+        text = exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
+        if rel not in text.splitlines():
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            exclude.write_text(text.rstrip("\n") + ("\n" if text.strip() else "") + rel + "\n",
+                               encoding="utf-8", newline="\n")
     if git(brain.root, "ls-files", "--error-unmatch", rel).returncode == 0:
         git(brain.root, "rm", "--quiet", "--cached", rel)  # committed by an older version
 
