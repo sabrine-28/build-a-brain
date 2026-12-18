@@ -115,6 +115,7 @@ def build(brain: Brain, serve: bool = False, port: int = 8080) -> str:
     src = template()
     dest = prepare(brain, src)
     _node_modules(src, dest)
+    use_theme(brain, dest, node)
     npx = shutil.which("npx") or shutil.which("npx.cmd")
     out = brain.root / "public"
     cmd = [npx, "quartz", "build", "-d", str(brain.vault), "-o", str(out)]
@@ -125,6 +126,110 @@ def build(brain: Brain, serve: bool = False, port: int = 8080) -> str:
     if proc.returncode != 0:
         raise BrainError("Quartz build failed (see above)")
     return f"Site built in {out}"
+
+
+# ---- Obsidian themes (@quartz-themes/core) -------------------------------------------------
+#
+# `theme:` in brain.yml (or `brain site --theme NAME`) names an Obsidian community theme.
+# At build time @quartz-themes/core downloads it and converts its CSS for Quartz. That
+# plugin is written for Quartz 5.2, where Quartz's own styles are in the cascade layer
+# `quartz-base` and the theme's are in `obsidian`, the later one. This template is Quartz 4,
+# whose styles are not layered (and unlayered styles always beat layered ones), so a themed
+# build also puts Quartz's styles in `quartz-base` (see componentResources.ts). The brain's
+# own site/custom.scss stays outside the layers, so it still has the last word.
+
+THEME_PACKAGE = "@quartz-themes/core"
+THEME_VERSION = "^3.3.0"
+THEME_CSS = "quartz-theme.css"          # in the build folder; componentResources.ts reads it
+THEME_OFF = {"", "none", "off", "false", "default-quartz"}
+_BASE_USE = re.compile(r"""^[ \t]*@use\s+["']\.?/?base(?:\.scss)?["'](?:\s+as\s+\*)?\s*;[ \t]*\n?""",
+                       re.M)
+
+
+def theme_spec(brain: Brain) -> str | None:
+    """The theme the brain asks for (`theme:` in brain.yml): a community theme's name as in
+    Obsidian's theme browser, `owner/repo`, a URL, or a path to a theme.css (relative to
+    the brain). None for no theme."""
+    value = brain.config.get("theme")
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, dict):
+        value = value.get("name")
+    spec = str(value or "").strip()
+    if spec.lower() in THEME_OFF:
+        return None
+    if re.match(r"[.~/\\]|[A-Za-z]:[\\/]", spec):   # a path, not a theme's name
+        local = Path(spec).expanduser()
+        local = local if local.is_absolute() else brain.root / local
+        if local.is_file():
+            return str(local.resolve())
+    return spec
+
+
+def set_theme(brain: Brain, name: str) -> str:
+    """`brain site --theme NAME`: keep the theme in brain.yml so every build (and the CI)
+    uses it. `--theme none` goes back to Quartz's own look."""
+    if name.strip().lower() in THEME_OFF:
+        brain.config.pop("theme", None)
+        brain.save_config()
+        return "theme: removed from brain.yml (the site uses Quartz's own colours again)"
+    brain.config["theme"] = name.strip()
+    brain.save_config()
+    return (f"theme: {name.strip()} (saved in brain.yml); `brain site --serve` to see it. Your "
+            f"site/custom.scss is applied on top of it.")
+
+
+def use_theme(brain: Brain, dest: Path, node: str) -> None:
+    """Convert the brain's Obsidian theme into the build folder (if it has one) and take
+    Quartz's own base styles out of custom.scss, so they can go in the `quartz-base` layer."""
+    spec = theme_spec(brain)
+    if not spec:
+        return
+    core = _theme_package()
+    out = dest / THEME_CSS
+    cache = _cache_root() / "quartz-themes"
+    cache.mkdir(parents=True, exist_ok=True)
+    helper = Path(__file__).resolve().parent / "theme_convert.mjs"
+    print(f"Converting the theme {spec} ...", flush=True)
+    proc = subprocess.run([node, str(helper), str(core), spec, str(out), str(cache)],
+                          capture_output=True, text=True, encoding="utf-8")
+    if proc.returncode != 0:
+        raise BrainError(f"theme {spec!r}: {(proc.stderr or proc.stdout).strip() or 'conversion failed'}\n"
+                         f"(`brain site --theme none` removes it)")
+    try:
+        info = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        info = {}
+    modes = info.get("modes")
+    print(f"Using the theme {info.get('name') or spec}"
+          + (f" {info['version']}" if info.get("version") else "")
+          + (f" ({'/'.join(modes)} mode only)" if modes and len(modes) == 1 else ""), flush=True)
+    if modes and len(modes) == 1:
+        print(f"Note: this theme only has {modes[0]} mode; the light/dark button will not match it.", flush=True)
+    # Quartz's base styles are added to the layered part of the stylesheet by
+    # componentResources.ts; custom.scss keeps only the brain's own CSS.
+    custom = dest / "quartz" / "styles" / "custom.scss"
+    text = custom.read_text(encoding="utf-8")
+    custom.write_text(_BASE_USE.sub("", text), encoding="utf-8", newline="\n")
+
+
+def _theme_package() -> Path:
+    """The folder holding @quartz-themes/core (installed once, into the build cache)."""
+    folder = _cache_root() / "quartz-themes-core"
+    if (folder / "node_modules" / "@quartz-themes" / "core" / "dist" / "index.js").is_file():
+        return folder
+    npm = shutil.which("npm") or shutil.which("npm.cmd")
+    if not npm:
+        raise BrainError("a theme needs npm (it comes with Node 22): https://nodejs.org")
+    folder.mkdir(parents=True, exist_ok=True)
+    pkg = folder / "package.json"
+    if not pkg.is_file():
+        pkg.write_text('{"name": "brain-theme-cache", "private": true, "type": "module"}\n', encoding="utf-8")
+    print(f"Installing {THEME_PACKAGE} once into {folder} ...", flush=True)
+    if subprocess.run([npm, "install", "--no-audit", "--no-fund", f"{THEME_PACKAGE}@{THEME_VERSION}"],
+                      cwd=folder).returncode != 0:
+        raise BrainError(f"npm install {THEME_PACKAGE} failed in {folder} (see above)")
+    return folder
 
 
 def _datasets_manifest(brain: Brain) -> None:

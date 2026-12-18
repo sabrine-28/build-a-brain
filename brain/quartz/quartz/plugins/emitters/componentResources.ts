@@ -1,3 +1,5 @@
+import fs from "fs"
+import path from "path"
 import { FullSlug, joinSegments } from "../../util/path"
 import { QuartzEmitterPlugin } from "../types"
 
@@ -6,6 +8,7 @@ import spaRouterScript from "../../components/scripts/spa.inline"
 // @ts-ignore
 import popoverScript from "../../components/scripts/popover.inline"
 import styles from "../../styles/custom.scss"
+import baseStyles from "../../styles/base.scss"
 import popoverStyle from "../../components/styles/popover.scss"
 import { BuildCtx } from "../../util/ctx"
 import { QuartzComponent } from "../../components/types"
@@ -18,6 +21,38 @@ import {
 import { Features, transform } from "lightningcss"
 import { transform as transpile } from "esbuild"
 import { write } from "./helpers"
+
+// `brain site` with a `theme:` writes the converted Obsidian theme (@quartz-themes/core)
+// to quartz-theme.css in the build folder. That plugin is written for Quartz 5, which keeps
+// Quartz's own styles in the cascade layer `quartz-base` and the theme's in `obsidian`
+// (declared after it, so it wins). Quartz 4's styles are not layered, and unlayered styles
+// beat layered ones, so a themed build puts them in `quartz-base` too. custom.scss (the
+// brain's own CSS) stays outside the layers and is applied last.
+function readObsidianTheme(): string | undefined {
+  const file = path.join(process.cwd(), "quartz-theme.css")
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : undefined
+}
+
+const IMPORT_RULE = /@import\s+(?:url\(\s*(?:'[^']*'|"[^"]*"|[^)]*)\s*\)|'[^']*'|"[^"]*")[^;]*;/g
+
+export function layeredStylesheet(quartzCss: string, themeCss: string, ownCss: string): string {
+  // @import rules are only valid at the very top of a stylesheet, not inside a layer block
+  const imports: string[] = []
+  const take = (css: string) =>
+    css.replace(IMPORT_RULE, (rule) => {
+      imports.push(rule)
+      return ""
+    })
+  const quartz = take(quartzCss)
+  const theme = take(themeCss)
+  return [
+    ...imports,
+    "@layer quartz-base, obsidian;",
+    `@layer quartz-base {\n${quartz}\n}`,
+    theme,
+    ownCss,
+  ].join("\n")
+}
 
 type ComponentResources = {
   css: string[]
@@ -323,12 +358,24 @@ export const ComponentResources: QuartzEmitterPlugin = () => {
       // that everyone else had the chance to register a listener for it
       addGlobalPageResources(ctx, componentResources)
 
-      const stylesheet = joinStyles(
-        ctx.cfg.configuration.theme,
-        googleFontsStyleSheet,
-        ...componentResources.css,
-        styles,
-      )
+      const themeCss = readObsidianTheme()
+      const stylesheet = themeCss
+        ? layeredStylesheet(
+            joinStyles(
+              ctx.cfg.configuration.theme,
+              googleFontsStyleSheet,
+              ...componentResources.css,
+              baseStyles,
+            ),
+            themeCss,
+            styles,
+          )
+        : joinStyles(
+            ctx.cfg.configuration.theme,
+            googleFontsStyleSheet,
+            ...componentResources.css,
+            styles,
+          )
 
       const [prescript, postscript] = await Promise.all([
         joinScripts(componentResources.beforeDOMLoaded),

@@ -21,7 +21,7 @@ brain = "brain.cli:main"
 include = ["brain*"]
 
 [tool.setuptools.package-data]
-brain = ["quartz/*", "quartz/**/*"]
+brain = ["quartz/*", "quartz/**/*", "*.mjs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

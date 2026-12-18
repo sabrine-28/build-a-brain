@@ -90,7 +90,10 @@ const LIGHTNESS = [0, 8, -6, 4, -10, 12]
 
 function accentHsl(): [number, number, number] {
   const fallback: [number, number, number] = [143, 69, 33]
-  const value = getComputedStyle(document.documentElement).getPropertyValue("--secondary").trim()
+  // From <body>, not <html>: with `brain site --theme`, @quartz-themes/core sets
+  // `--secondary: var(--text-accent)` on body, which <html> cannot see. Body still
+  // inherits whatever site/custom.scss or quartz.config.ts set on :root.
+  const value = getComputedStyle(document.body).getPropertyValue("--secondary").trim()
   const ctx = document.createElement("canvas").getContext("2d")
   if (!value || !ctx) return fallback
   ctx.fillStyle = "#000"

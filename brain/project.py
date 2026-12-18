@@ -108,6 +108,7 @@ CONFIG_HEADER = """\
 #
 # title        name of the brain (site title)
 # base_url     where the site is published, without https:// (blank: local only)
+# theme        an Obsidian community theme for the site, e.g. Pink Muted Rose (`brain site --theme`)
 # layout       flat: every page in vault/brain/, in nodes by its front matter (`nodes:`);
 #   without it, a brain organised by folders (`brain flatten` converts it)
 # head_nodes   the brain's top-level nodes (`brain build --configure`); flat: vault/brain/<name>.md
