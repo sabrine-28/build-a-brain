@@ -492,6 +492,11 @@ body[data-slug="datasets/index"] .page > #quartz-body {
     font-size: 0.75rem;
     color: var(--darkgray);
   }
+  td.clip {
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   th.ds-lead,
   td.ds-lead {
     width: 1%;

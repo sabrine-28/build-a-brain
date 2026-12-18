@@ -699,8 +699,13 @@ async function setupDashboard(root: HTMLElement) {
               .map((v) => {
                 if (v.key === "status") return `<td>${statusCell(r)}</td>`
                 const s = shown(r, v)
-                const c = [v.num ? "num" : "", v.id ? "id" : "", s ? "" : "empty"].filter(Boolean).join(" ")
-                return `<td class="${c}">${s ? esc(s) : "–"}</td>`
+                const clip = v.key === "folder"
+                const c = [v.num ? "num" : "", v.id ? "id" : "", clip ? "clip" : "", s ? "" : "empty"]
+                  .filter(Boolean)
+                  .join(" ")
+                // the folder path can be long; clip it and show the full path on hover
+                const title = clip && s ? ` title="${esc(s)}"` : ""
+                return `<td class="${c}"${title}>${s ? esc(s) : "–"}</td>`
               })
               .join("") +
             `</tr>`
