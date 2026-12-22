@@ -2,6 +2,7 @@
 
   brain build <recipe|name> ...  make a new brain in a new GitLab repository, in one step
   brain build --configure        add head nodes to an existing brain (their pages, contents/, AGENTS.md)
+  brain merge <one> <two> <host>  join two brains, into one of them or into a new one
   brain init <folder>            create a new, empty brain (here only)
   brain add <url|folder>         import a wiki or repository into a new vault folder
   brain update [<id>...]         bring in changes from sources and connected databases
@@ -27,7 +28,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from brain import (build, connections, gitsync, history, moves, project, remote, runner, settings,
+from brain import (build, connections, gitsync, history, merge, moves, project, remote, runner, settings,
                    site, sources, structure, upstream)
 from brain.init import init
 from brain.project import BrainError
@@ -281,6 +282,25 @@ def cmd_build(args) -> int:
     return 0
 
 
+def cmd_merge(args) -> int:
+    ask = ask_new_node if sys.stdin.isatty() and not args.new_nodes else None
+    print("\n".join(merge.merge(args.one, args.two, args.host, title=args.title, site=args.site, group=args.group,
+                                folder=args.dir, head_nodes=args.head_node or [], push=not args.no_push,
+                                dry_run=args.dry_run, new_nodes=args.new_nodes, ask=ask)))
+    return 0
+
+
+def ask_new_node(group: dict, titles: dict[str, str]) -> str | None:
+    """Ask whether pages from both brains that belong together should become a node."""
+    pages = sorted(titles[p] for p in group["pages"])
+    print(f"\n{len(pages)} pages from both brains that no node holds share the words {', '.join(group['words'])}:")
+    print("\n".join(f"  {t}" for t in pages[:10]) + (f"\n  ... {len(pages) - 10} more" if len(pages) > 10 else ""))
+    try:
+        return input(f"Make them a node? Its name (e.g. {group['name']}), or Enter for no> ").strip() or None
+    except EOFError:
+        return None
+
+
 def ask_head_nodes(existing: list[dict]) -> list[str]:
     """Ask for head nodes, one per line, "name: what belongs there"; blank to finish."""
     if existing:
@@ -405,6 +425,24 @@ def build_parser() -> argparse.ArgumentParser:
                         "create what they need: their pages, the contents page, raw/ and AGENTS.md")
     p.set_defaults(func=cmd_build)
 
+    p = sub.add_parser("merge", help="join two brains, into one of them or into a new one",
+                       description=merge.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("one", help="folder of the first brain")
+    p.add_argument("two", help="folder of the second brain")
+    p.add_argument("host", help="where they are merged: one of the two folders, a new brain's name or folder, "
+                   "or a recipe file (.yml)")
+    p.add_argument("--new-nodes", action="store_true", help="make a node of every group of related pages from "
+                   "both brains that no node holds, without asking")
+    p.add_argument("--title", help="new brain: name shown on the site (default: its folder's name)")
+    p.add_argument("--head-node", action="append", metavar='"NAME: DESCRIPTION"',
+                   help="new brain: a head node besides those of the two brains (repeatable)")
+    p.add_argument("--site", help="new brain: address its site is published at (writes a GitLab Pages CI file)")
+    p.add_argument("--group", help="new brain: GitLab account or group (default: `brain config group`)")
+    p.add_argument("--dir", type=Path, help="new brain: local folder (default: ./<name>)")
+    p.add_argument("--no-push", action="store_true", help="new brain: make it here only; no GitLab repository")
+    p.add_argument("--dry-run", action="store_true", help="show what would be merged")
+    p.set_defaults(func=cmd_merge)
+
     p = sub.add_parser("init", help="create a new, empty brain (here only)")
     p.add_argument("folder", nargs="?", default=".")
     p.add_argument("--title", help="name of the brain (default: the folder name)")
@@ -505,7 +543,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_sync)
 
     sub.add_parser("history", help="list local update/sync checkpoints").set_defaults(func=cmd_history)
-    p = sub.add_parser("undo", help="restore the state before the latest update, sync, move, flatten, share or prune")
+    p = sub.add_parser("undo", help="restore the state before the latest update, sync, move, flatten, share, prune or merge")
     p.add_argument("--dry-run", action="store_true", help="preview without restoring files or Git state")
     p.add_argument("--shared", action="store_true", help="create a corrective commit for the last sync's own commit; does not push")
     p.set_defaults(func=cmd_undo)

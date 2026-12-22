@@ -964,9 +964,9 @@ def _listing(name, nodes, members, suggested, shared, titles, index, vectors, co
     return "\n".join(lines).strip("\n")
 
 
-def _possible_nodes(content, fronts, titles, index, nodes, shared, texts) -> list[str]:
+def _groups(content, fronts, index, nodes, shared, texts) -> list[dict]:
     """Groups of strongly connected pages (links, or many shared words) that no node holds
-    yet: each could become a node. Listed for an AI assistant or a person to decide."""
+    yet: {pages, centre, words (the ones they share most), heads (head nodes they are in)}."""
     pages = [p for p in content if p in shared]
     strong: dict[str, set[str]] = defaultdict(set)
     page_set = set(texts)
@@ -998,8 +998,29 @@ def _possible_nodes(content, fronts, titles, index, nodes, shared, texts) -> lis
         weights = Counter()
         for q in group:
             weights.update(index.vectors.get(q, {}))
-        words = [w for w, _ in weights.most_common(3)]
-        spans = sorted({h for q in group for n in as_list(fronts[q].get("nodes")) for h in heads_of(n, nodes)})
+        out.append({"pages": group, "centre": centre, "words": [w for w, _ in weights.most_common(3)],
+                    "heads": sorted({h for q in group for n in as_list(fronts[q].get("nodes"))
+                                     for h in heads_of(n, nodes)})})
+    return out
+
+
+def groups(brain: Brain) -> tuple[list[dict], dict[str, str]]:
+    """(groups of pages that could become a node, every page's title), as the brain is now."""
+    texts = _pages(brain)
+    fronts = {p: split_front_matter(t)[0] for p, t in texts.items()}
+    titles = {p: _title(p, t) for p, t in texts.items()}
+    nodes = nodes_of(brain, fronts, titles)
+    paths = {n["path"] for n in nodes.values()}
+    content = {p: t for p, t in texts.items() if p not in paths and p != BRAIN_PAGE and not _is_navigation(fronts[p])}
+    shared = {p for p in texts if not p.startswith(PRIVATE + "/")}
+    return _groups(content, fronts, relevance.build(content, titles), nodes, shared, texts), titles
+
+
+def _possible_nodes(content, fronts, titles, index, nodes, shared, texts) -> list[str]:
+    """Those groups, as lines for an AI assistant or a person to decide on."""
+    out = []
+    for g in _groups(content, fronts, index, nodes, shared, texts):
+        group, centre, words, spans = g["pages"], g["centre"], g["words"], g["heads"]
         where = f", across {', '.join(nodes[h]['title'] for h in spans)}" if spans else ""
         listed = ", ".join(_link(titles[q], q) for q in sorted(group, key=lambda q: titles[q].lower())[:10])
         more = f" and {len(group) - 10} more" if len(group) > 10 else ""

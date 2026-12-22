@@ -893,10 +893,48 @@ git remote add origin <git URL>
 brain sync
 ```
 
+### Merging two brains
+
+```bash
+brain merge team-brain my-brain team-brain --dry-run   # what would happen; changes nothing
+brain merge team-brain my-brain team-brain             # my-brain goes into team-brain
+brain merge team-brain my-brain both-brain             # both go into a new brain
+brain merge team-brain my-brain both-brain.yml         # the same, with its settings in a recipe
+```
+
+The third name is the host. It is one of the two brains, or a new one, which is made as
+`brain build` makes one: with `--title`, `--head-node`, `--site`, `--group`, `--dir` and
+`--no-push`, or a recipe with `name`, `title`, `site`, `gitlab_group`, `head_nodes` and
+`paths`, in its own new repository if `brain config` has a GitLab address and group. A
+brain that is not the host is only read. Both must be flat (`brain flatten`). If they are
+shared, run `brain sync` in both first.
+
+| In both brains | In the host |
+|---|---|
+| The same page | Kept once, in the nodes of both |
+| Different pages with one name | Both kept: the incoming one becomes `<name>-<its brain>`, and links to it follow |
+| A node with the same name | One node with the pages of both. If both node pages say something, the incoming text becomes a page in the node |
+| The same wiki or repository | One source, its pages kept once; a copy edited in the incoming brain is kept beside the host's |
+| The same file in `vault/raw/` | Kept once; different files with one name are both kept |
+
+Head nodes, sources, connections and reviewed connections are added to the host's. Private
+notes stay in `vault/private/`. Files the incoming brain's git ignores are left out.
+
+**New nodes.** Groups of related pages that only come together in the merge, and that no node
+holds, are offered as nodes: at a terminal you are asked for a name (Enter for no),
+`--new-nodes` makes them all, and otherwise they are only listed. They are found by links and
+shared words, so look at them before saying yes. These and the pages with the same name are
+listed in `knowledge/merged-<brain>-<date>.md`, for you or an AI assistant to decide.
+
+A merge into an existing brain is not committed: look it over, then `brain sync`, or
+`brain undo`. Merging the same brain again brings in what is new there; a page that changed
+there since the last merge is kept beside the host's older copy.
+
 ### Commands
 
 | Command | What it does |
 |---|---|
+| `brain merge <one> <two> <host> [--new-nodes] [--dry-run]` | Joins two brains, into one of them or into a new one. See [Merging two brains](#merging-two-brains) |
 | `brain build <recipe or name> ...` | Makes a new brain in a new repository in one step. `--head-node "name: description"` (repeatable, or `head_nodes:` in the recipe; asked for if none) organises it by head nodes |
 | `brain build --configure [--head-node "name: description"]...` | For an existing brain: adds head nodes (asks for them if none are given; Enter keeps the ones in `brain.yml`) and creates what they need: their pages, the contents page, `vault/raw/` and `AGENTS.md` with pointer files for Claude, Copilot and Gemini. Never removes a head node or overwrites a page |
 | `brain flatten [--dry-run]` | Turns a brain organised by folders (`vault/nodes/...`) into a flat one: every page into `vault/brain/`, every other file into `vault/raw/`, folders into nodes, the pages in them their members. Links, `brain.lock`, `place` rules and connections follow. Undo with `brain undo` |
@@ -1173,7 +1211,7 @@ with added components (graph home page, top bar, Datasets dashboard).
 
 ## Undo the last action
 
-`brain update`, `sync`, `move`, `flatten`, `share` and `prune` save a local checkpoint before changing the
+`brain update`, `sync`, `move`, `flatten`, `share`, `prune` and `merge` save a local checkpoint before changing the
 brain. One update command is one action, even when it imports several sources or
 only some sources succeed.
 

@@ -1,5 +1,5 @@
 """Local, content-addressed checkpoints for CLI operations that change a brain (update, sync,
-move, flatten, share, prune).
+move, flatten, share, prune, merge).
 
 Checkpoints are private to this clone, outside the published vault. Undo never
 force-pushes and never changes the source repositories or connected databases.
