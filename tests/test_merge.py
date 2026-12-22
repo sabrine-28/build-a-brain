@@ -573,3 +573,60 @@ def test_the_database_page(one, two, tmp_path):
     save(bare)
     merge.merge(str(bare), str(two), str(bare))
     assert "Ask Bo" in read(bare, "database/index.md") and check(project.load(bare))[0] == []
+
+
+# ------------------------------------------------------------------ Windows
+
+
+def windows(folder):
+    """Its text files as git checks them out on Windows."""
+    for f in [*(folder / "vault").rglob("*.md"), *(folder / "knowledge").rglob("*")]:
+        if f.is_file():
+            f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+
+
+def pages(folder):
+    return {f.name: f.read_bytes().replace(b"\r\n", b"\n").decode() for f in (folder / "vault/brain").glob("*.md")}
+
+
+@pytest.mark.parametrize("which", [("two",), ("one", "two")])
+def test_windows_line_endings_change_nothing(one, two, tmp_path, which):
+    for name in ("one", "two"):
+        shutil.copytree(tmp_path / name, tmp_path / "win" / name)
+        if name in which:
+            windows(tmp_path / "win" / name)
+    merge.merge(str(one), str(two), str(one))
+    win = tmp_path / "win/one"
+    merge.merge(str(win), str(tmp_path / "win/two"), str(win))
+    assert pages(win) == pages(one)
+    assert all(text.count("\n---\n") <= 1 for text in pages(win).values())
+    merged_ok(win)
+
+
+def test_an_import_checked_out_on_windows_is_not_edited(tmp_path):
+    wiki = make_wiki(tmp_path / "w.wiki", {"Home.md": "Home.\n", "Setup.md": "Old.\n"})
+    b = make(tmp_path / "b", "B", {"work": "all"}, {})
+    sources.add(project.load(b), str(wiki), node="work")
+    structure.refresh(project.load(b))
+    windows(b)
+    (wiki / "Setup.md").write_text("New.\n")
+    git(wiki, "commit", "-qam", "new")
+    report = sources.update(project.load(b), "w-wiki")
+    assert report.kept_edited == [] and "brain/Setup.md" in report.refreshed
+    assert front(b, "brain/Setup.md")["nodes"] == ["work"] and "New." in read(b, "brain/Setup.md")
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_update_repairs_pages_given_a_second_header(one, end):
+    head = '---\ntitle: Toolkit\nsource: w\nnode: true\npart_of: [software]\nnodes: [materials]\n---\n\nWhat it does.\n'
+    rule = "---\ntitle: Rule\nnodes: [software]\n---\n\n---\n\nA line above, not a header.\n\n---\n\nMore.\n"
+    (one / "vault/brain/toolkit.md").write_bytes(("---\n\nnode: true\nnodes: [software]\n---\n\n" + head.replace("\n", end)).encode())
+    (one / "vault/brain/Rule.md").write_text(rule)
+    out = "\n".join(structure.refresh(project.load(one)))
+    assert "1 pages had two headers" in out and "vault/brain/toolkit.md" in out
+    text = read(one, "brain/toolkit.md")
+    got = front(one, "brain/toolkit.md")
+    assert text.count("---\n") == 2 and text.count("node: true") == 1 and "What it does." in text
+    assert (got["title"], got["source"], got["part_of"], got["nodes"]) == ("Toolkit", "w", ["software"], ["materials", "software"])
+    assert "\n---\n\nA line above, not a header.\n\n---\n" in read(one, "brain/Rule.md")
+    assert "two headers" not in "\n".join(structure.refresh(project.load(one)))

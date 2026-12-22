@@ -43,7 +43,7 @@ from collections import Counter, defaultdict
 
 from brain import relevance
 from brain.links import find_targets, is_external, split_anchor
-from brain.pages import GENERATED_RE, set_block, set_front, split_front_matter
+from brain.pages import GENERATED_RE, join_headers, set_block, set_front, split_front_matter
 from brain.project import Brain, BrainError
 
 BRAIN, FILES, PRIVATE = "brain", "raw", "private"
@@ -581,6 +581,18 @@ def follow_renames(brain: Brain) -> list[str]:
 # ------------------------------------------------------------------ private notes
 
 
+def repair_headers(brain: Brain) -> list[str]:
+    """Pages an earlier version gave a second front matter (on Windows), with one again."""
+    fixed = []
+    for p, text in _pages(brain).items():
+        new = join_headers(text)
+        if new != text:
+            (brain.vault / p).write_text(new, encoding="utf-8", newline="\n")
+            fixed.append(p)
+    return [f"{len(fixed)} pages had two headers, joined into one: "
+            + ", ".join(f"vault/{p}" for p in fixed)] if fixed else []
+
+
 def secure_private(brain: Brain) -> list[str]:
     """Pages marked `private: true` outside vault/private/ are moved into it (git ignores
     it), so they are never committed. Run by `brain update` and `brain sync`."""
@@ -751,6 +763,7 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
     pre = []
     if not dry_run:
         pre += structure.apply_paths(brain)
+        pre += repair_headers(brain)
         pre += secure_private(brain)
         from brain import licences
         kept, unreadable = licences.keep_private(brain)   # published, not open access: private

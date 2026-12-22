@@ -46,6 +46,18 @@ def set_block(text: str, name: str, content: str | None, *, after: str | None = 
 BRAIN_KEYS = ("nodes", "suggested_nodes", "node", "part_of")
 
 
+def plain(text: str) -> str:
+    """Text as `brain` writes it. git on Windows checks files out with other line endings, and
+    some editors start a file with a mark (BOM): both would hide the page's front matter."""
+    return text.removeprefix("\ufeff").replace("\r\n", "\n")
+
+
+def _plain_bytes(data: bytes) -> bytes:
+    if b"\0" in data:       # an image, a PDF: not text
+        return data
+    return data.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")
+
+
 def _front_bounds(text: str) -> tuple[int, int] | None:
     """(start, end) of the front matter's YAML lines, if the page has front matter."""
     if not text.startswith("---\n"):
@@ -77,7 +89,7 @@ def strip_keys(text: str, keys=BRAIN_KEYS) -> str:
 def set_front(text: str, **values) -> str:
     """Set (or, with None or an empty list, remove) top-level front-matter keys, keeping
     every other line as it is. A page without front matter gets some."""
-    text = strip_keys(text, tuple(values))
+    text = strip_keys(plain(text), tuple(values))
     add = {k: v for k, v in values.items() if v not in (None, [], "")}
     if not add:
         return text
@@ -95,7 +107,32 @@ def set_front(text: str, **values) -> str:
     return text[:end] + lines + text[end:]
 
 
+# What `brain` itself puts in front matter: a header of only these, above another one, is not
+# something a person wrote.
+_WRITTEN_KEYS = {*BRAIN_KEYS, "title", "source", "harvested_from", "source_file"}
+
+
+def join_headers(text: str) -> str:
+    """A page whose front matter was not recognised (line endings, see `plain`) was given a
+    second one above it: both as one. The upper one is newer; lists are joined."""
+    upper, body = split_front_matter(text)
+    if not upper or not set(upper) <= _WRITTEN_KEYS or not plain(body).startswith("---\n"):
+        return text
+    lower, _ = split_front_matter(body)
+    if not {"title", "source", "node", "nodes", "tags"} & set(lower):
+        return text
+    keys = {}
+    for key, value in upper.items():
+        old = lower.get(key)
+        if isinstance(value, list) and isinstance(old, list):
+            value = old + [v for v in value if v not in old]
+        if value != old:
+            keys[key] = value
+    return set_front(body, **keys)
+
+
 def strip_generated(data: bytes) -> bytes:
+    data = _plain_bytes(data)
     text = data.decode("utf-8", errors="replace")
     stripped = strip_keys(GENERATED_RE.sub("\n", text))
     if stripped == text:
@@ -127,7 +164,7 @@ def unedited(data: bytes, recorded: str) -> bool:
     # Records written before `sha` left the brain's own keys out counted the page's `nodes`:
     # those are recognised with the keys still in.
     cores = (strip_generated(data).decode("utf-8", errors="replace"),
-             GENERATED_RE.sub("\n", data.decode("utf-8", errors="replace")))
+             GENERATED_RE.sub("\n", _plain_bytes(data).decode("utf-8", errors="replace")))
     return any(hashlib.sha256((core.rstrip("\n") + tail).encode("utf-8")).hexdigest() == recorded
                for core in cores for tail in ("\n", "", "\n\n"))
 
@@ -139,6 +176,7 @@ def title_for(key: str, label: str = "Home") -> str:
 
 
 def split_front_matter(text: str) -> tuple[dict, str]:
+    text = plain(text)
     if text.startswith("---\n"):
         end = text.find("\n---", 4)
         if end != -1:

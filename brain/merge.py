@@ -48,7 +48,7 @@ from pathlib import Path
 from brain import build, check, connections, flat, gitsync, history, moves, project, structure
 from brain.init import DATASETS, init
 from brain.links import _inside, code_mask
-from brain.pages import BRAIN_KEYS, GENERATED_RE, content_sha, set_front, split_front_matter, unedited
+from brain.pages import BRAIN_KEYS, GENERATED_RE, content_sha, plain, set_front, split_front_matter, unedited
 from brain.project import CONFIG, Brain, BrainError, git
 
 RAW, OLD_RAW = flat.FILES, structure.OLD_SOURCES
@@ -588,7 +588,7 @@ def _apply(host: Brain, p: Plan) -> None:
         if not f.endswith(".md"):
             shutil.copy2(src, ready(dest))
             continue
-        text = src.read_bytes().decode("utf-8", errors="replace")
+        text = plain(src.read_bytes().decode("utf-8", errors="replace"))
         new = moves._rewrite_page(text, f, dest, changed, theirs)
         if not dest.startswith(RAW + "/"):
             new = _page(p, f, _wiki(new, changed), flat._read(host, beside[f]) if f in beside else None)
@@ -642,7 +642,8 @@ def _page(p: Plan, f: str, text: str, clash: str | None) -> str:
             if k in front and _names(p, front[k]) != flat.as_list(front[k])}
     if f in p.as_page:
         keys.update(node=None, part_of=None, nodes=[p.as_page[f]])
-    elif f in p.copy and p.copy[f] == flat.node_path(p.nodes.get(flat.stem(f), "")) and flat.stem(f) in p.nodes:
+    elif f in p.copy and p.copy[f] == flat.node_path(p.nodes.get(flat.stem(f), "")) and flat.stem(f) in p.nodes \
+            and front.get("node") is not True:
         keys["node"] = True
     for k in ("harvested_from", "source_file"):
         old = str(front.get(k) or "").lstrip("/")
