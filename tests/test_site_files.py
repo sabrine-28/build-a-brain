@@ -96,3 +96,30 @@ def test_a_brains_own_colours_win_over_the_theme():
     # and the home page's accent is the theme's, not a colour of its own
     scss = (site.template() / "quartz" / "components" / "styles" / "brain.scss").read_text(encoding="utf-8")
     assert "--b-accent: var(--secondary);" in scss
+
+
+def test_quartz_is_started_by_node_itself(tmp_path, monkeypatch):
+    """Its launcher is not executable, so starting it through npx failed on a second build."""
+    from types import SimpleNamespace
+    from brain import project, site
+    from brain.init import init
+    for k in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{k}_NAME", "Ada")
+        monkeypatch.setenv(f"GIT_{k}_EMAIL", "ada@example.com")
+    init(tmp_path / "b", "B")
+    ran, real = [], site.subprocess.run
+
+    def run(cmd, **kw):
+        if "--version" in cmd:
+            return SimpleNamespace(stdout="v22.0.0", returncode=0)
+        if "build" in cmd:
+            ran.append((cmd, kw["cwd"]))
+            return SimpleNamespace(returncode=0)
+        return real(cmd, **kw)
+    monkeypatch.setattr(site.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(site, "_node_modules", lambda *a: None)
+    monkeypatch.setattr(site.subprocess, "run", run)
+    site.build(project.load(tmp_path / "b"))
+    (cmd, cwd), = ran
+    assert cmd[0] == "/bin/node" and cmd[1] == str(cwd / "quartz" / "bootstrap-cli.mjs") and cmd[2] == "build"
+    assert (cwd / "quartz" / "bootstrap-cli.mjs").is_file()
