@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from brain import build, history, merge, project, sources, structure
+from brain import build, connections, history, merge, project, sources, structure
 from brain.check import check
 from brain.cli import main
 from brain.init import init
@@ -488,3 +488,88 @@ def test_a_host_with_a_look_of_its_own_keeps_all_of_it(one, two):
     merge.merge(str(one), str(two), str(one))
     config = project.load(one).config
     assert config["theme"] == "Minimal" and config["tabs"] == [{"Iron": "brain/Iron.md"}] and "sidebar" not in config
+
+
+# ------------------------------------------------------------------ the database page
+
+
+def share(folder, user, runs, *, profile="main", groups=("g",), when="2026-01-01", database=None):
+    """AiiDA results as `brain update` writes them. `runs`: {uuid: status}."""
+    b = project.load(folder)
+    if database:
+        structure.set_paths(b, database=database)
+        b.save_config()
+        structure.apply_paths(b)
+        b = project.load(folder)
+    conn = {"id": f"aiida-{user}", "kind": "aiida", "profile": profile, "user": user, "share": [f"group:{g}" for g in groups]}
+    b.config["connections"] = [conn]
+    b.save_config()
+    connections.refresh(b, conn, collect=lambda s, _: export(user, runs, profile, groups, when))
+    save(folder)
+
+
+def export(user, runs, profile="main", groups=("g",), when="2026-01-01"):
+    return {"user": user, "generated": when, "source": {"profile": profile, "machine": "m", "groups": list(groups)},
+            "processes": [{"pk": i, "uuid": u, "status": s} for i, (u, s) in enumerate(runs.items())]}
+
+
+def results(folder):
+    b = project.load(folder)
+    return {f.stem: {r["uuid"]: r["status"] for r in json.loads(f.read_text())["processes"]}
+            for f in (b.vault / connections.results_dir(b)).glob("*.json") if f.name != "index.json"}
+
+
+def test_results_of_one_person_are_joined(one, two):
+    share(one, "ada", {"u1": "running"}, groups=["a"])
+    share(two, "ada", {"u1": "finished", "u2": "finished"}, groups=["a", "b"], when="2026-02-01")
+    merge.merge(str(one), str(two), str(one))
+    assert results(one) == {"ada": {"u1": "finished", "u2": "finished"}}
+    assert read(one, "database/aiida/ada.md").count("| finished |") == 2
+    conns = project.load(one).connections()
+    assert len(conns) == 1 and conns[0]["share"] == ["group:a", "group:b"]
+    before = tree(one)
+    merge.merge(str(one), str(two), str(one))
+    assert {k: v for k, v in tree(one).items() if "database/" in k} == {k: v for k, v in before.items() if "database/" in k}
+
+
+def test_an_empty_export_does_not_hide_results(one, two):
+    share(one, "ada", {}, when="2026-03-01")
+    share(two, "ada", {"u1": "finished"}, database="results")
+    merge.merge(str(one), str(two), str(one))
+    assert results(one) == {"ada": {"u1": "finished"}} and not (one / "vault/results").exists()
+
+
+def test_results_from_two_profiles_stay_apart(one, two):
+    share(one, "ada", {"u1": "finished"}, profile="laptop")
+    share(two, "ada", {"u2": "finished"}, profile="cluster")
+    merge.merge(str(one), str(two), str(one))
+    both = {"ada": {"u1": "finished"}, "ada-office": {"u2": "finished"}}
+    assert results(one) == both
+    b = project.load(one)
+    for c, runs in zip(b.connections(), ({"u1": "finished"}, {"u2": "finished"})):      # and an update keeps it so
+        connections.refresh(b, c, collect=lambda s, _: export("ada", runs, c["profile"]))
+    assert results(one) == both
+
+
+def test_the_database_page(one, two, tmp_path):
+    shutil.copytree(one, tmp_path / "bare")
+    for folder, title in ((one, "Runs"), (two, "Data")):
+        path = folder / "vault/database/index.md"
+        path.write_text(path.read_text().replace("title: Database", f"title: {title}"))
+    path.write_text(path.read_text() + "\nAsk Bo about these.\n")
+    save(two)
+    merge.merge(str(one), str(two), str(one))
+    assert "Ask Bo" in read(one, "database/index.md") and front(one, "database/index.md")["title"] == "Runs"
+    # both written in: both kept
+    (one / "vault/database/index.md").write_text("---\ntitle: Runs\n---\n\nOur own words.\n")
+    path.write_text(path.read_text() + "\nOr Cy.\n")
+    for _ in range(2):
+        merge.merge(str(one), str(two), str(one))
+        assert "Our own words" in read(one, "database/index.md") and "Or Cy" in read(one, "database/index-office.md")
+        assert not (one / "vault/database/index-office-2.md").exists()
+    # a host without the page gets it
+    bare = tmp_path / "bare"
+    shutil.rmtree(bare / "vault/database")
+    save(bare)
+    merge.merge(str(bare), str(two), str(bare))
+    assert "Ask Bo" in read(bare, "database/index.md") and check(project.load(bare))[0] == []

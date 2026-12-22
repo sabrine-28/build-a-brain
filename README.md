@@ -928,6 +928,8 @@ shared, run `brain sync` in both first.
 | Different pages with one name | Both kept: the incoming one becomes `<name>-<its brain>`, and links to it follow |
 | A node with the same name | One node with the pages of both. If both node pages say something, the incoming text becomes a page in the node |
 | The same wiki or repository | One source, its pages kept once; a copy edited in the incoming brain is kept beside the host's |
+| AiiDA results of the same person | Joined, run by run, and the groups shared from both; results from two AiiDA profiles are kept as two files |
+| The database page | The host's text, or the other's if the host's has only the standard text; if both were written in, both are kept |
 | The same file in `vault/raw/` | Kept once; different files with one name are both kept |
 
 The site keeps the host's look: its title, theme, sidebar, tabs and `site/` stay as they are,

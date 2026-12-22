@@ -21,6 +21,9 @@ What goes where:
 - vault/private/ Stays private: on this computer only, never committed.
 - brain.yml      Sources, connections, head nodes and the PDFs to publish are added to the host's.
                  Its title, theme, tabs, sidebar and other settings stay, as does site/.
+- database/      Results of one person from one AiiDA profile are joined, run by run; from two
+                 profiles, both files are kept. The page keeps the host's text, or gets the
+                 other's if the host's says nothing of its own.
 - knowledge/     Reviewed connections and other files are added.
 
 Afterwards, groups of related pages from both brains that no node holds are offered as new
@@ -42,8 +45,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from brain import build, check, flat, gitsync, history, moves, project, structure
-from brain.init import init
+from brain import build, check, connections, flat, gitsync, history, moves, project, structure
+from brain.init import DATASETS, init
 from brain.links import _inside, code_mask
 from brain.pages import BRAIN_KEYS, GENERATED_RE, content_sha, set_front, split_front_matter, unedited
 from brain.project import CONFIG, Brain, BrainError, git
@@ -67,6 +70,7 @@ class Plan:
     as_page: dict[str, str] = field(default_factory=dict)     # a node's page kept as a page in that node
     sources: dict[str, str] = field(default_factory=dict)     # its source id -> id in the host
     untracked: set[str] = field(default_factory=set)          # edited copies of a page the host imports too
+    results: dict[str, dict] = field(default_factory=dict)    # the host's results file -> it, joined
     left_out: int = 0                                         # files its git ignores
 
     @property
@@ -335,6 +339,7 @@ def plan(host: Brain, other: Brain, *, again: bool = True) -> Plan:
     theirs = _their_files(other, p)
     places = {f: _place(host, other, f) for f in theirs}
     texts = {f: t for f, t in flat._pages(other).items() if f in places}
+    db_page = f"{structure.database_dir(other)}/index.md"
 
     def claim(f: str, want: str) -> str:
         stem, ext = posixpath.splitext(posixpath.basename(want))
@@ -356,7 +361,7 @@ def plan(host: Brain, other: Brain, *, again: bool = True) -> Plan:
     def before(f: str) -> bool:
         """Merged by an earlier `brain merge` and not changed there since: what was done with
         it here (edited, joined by hand, deleted) stands."""
-        if f not in texts or content_sha((other.vault / f).read_bytes()) not in (merged.get(f) or {}):
+        if f not in texts and f != db_page or content_sha((other.vault / f).read_bytes()) not in (merged.get(f) or {}):
             return False
         to = merged[f][content_sha((other.vault / f).read_bytes())]
         seen = set()
@@ -380,13 +385,20 @@ def plan(host: Brain, other: Brain, *, again: bool = True) -> Plan:
             beside(f, want, at)
 
     # Pages every brain has: the host keeps its own
-    db = structure.database_dir(other)
-    for f in ("index.md", flat.BRAIN_PAGE, f"{structure.contents_dir(other)}/index.md", f"{db}/index.md"):
-        if f in places:
+    for f in ("index.md", flat.BRAIN_PAGE, f"{structure.contents_dir(other)}/index.md"):
+        if places.get(f) in here:
             p.files[f] = places[f]
-    for f in theirs:   # results are written again from AiiDA: the host's copy stays
-        if f.startswith(db + "/") and f not in p.files and places[f] in here:
-            p.files[f] = places[f]
+    if places.get(db_page) in here and not before(db_page):
+        at = places[db_page]
+        text, own, blank = _plain(flat._read(other, db_page)), _plain(flat._read(host, at)), ("", _plain(DATASETS))
+        if text == own or text in blank:
+            p.files[db_page] = at
+        elif own in blank:
+            p.files[db_page] = p.copy[db_page] = at
+        else:
+            beside(db_page, at, None)
+            p.clashes.append((db_page, p.files[db_page], at))
+    _plan_results(host, p, places, here, names)
 
     _plan_sources(host, p, places, texts, put, beside, before)
     _plan_nodes(host, p, places, texts, put, claim, before)
@@ -394,6 +406,33 @@ def plan(host: Brain, other: Brain, *, again: bool = True) -> Plan:
         if f not in p.files and not before(f):
             put(f)
     return p
+
+
+def _plan_results(host, p, places, here, names) -> None:
+    """What people share from AiiDA: one .json (and the same as an .md) per person."""
+    folder = connections.results_dir(p.other)
+    listed = f"{folder}/index.json"
+    if listed in places:
+        p.files[listed] = places[listed]       # `brain site` writes it for each build
+    for f in [f for f in places if f.startswith(folder + "/") and f.endswith(".json") and f != listed]:
+        page, at = f.removesuffix(".json") + ".md", places[f]
+        if at not in here:
+            continue
+        pair = [x for x in (f, page) if x in places]
+        try:
+            mine, theirs = (json.loads((b.vault / x).read_text(encoding="utf-8")) for b, x in ((host, at), (p.other, f)))
+            joined = connections.join_results(mine, theirs)
+        except (ValueError, AttributeError, TypeError):
+            joined = None                      # not an export as `brain` knows it: keep both
+        for x in pair:
+            if joined is not None:
+                p.files[x] = places[x]
+                continue
+            stem, ext = posixpath.splitext(places[x])
+            p.files[x] = p.copy[x] = f"{stem}-{p.name}{ext}"
+            names.reserve(p.copy[x])
+        if joined is not None and joined != mine:
+            p.results[at] = joined
 
 
 def _their_files(other: Brain, p: Plan) -> list[str]:
@@ -532,6 +571,7 @@ def _plan_nodes(host, p, places, texts, put, claim, before) -> None:
 def _apply(host: Brain, p: Plan) -> None:
     other, changed = p.other, p.changed
     theirs = set(p.files)
+    db_page = f"{structure.database_dir(other)}/index.md"
 
     def ready(rel: str) -> Path:
         path = host.vault / rel
@@ -552,14 +592,19 @@ def _apply(host: Brain, p: Plan) -> None:
         new = moves._rewrite_page(text, f, dest, changed, theirs)
         if not dest.startswith(RAW + "/"):
             new = _page(p, f, _wiki(new, changed), flat._read(host, beside[f]) if f in beside else None)
+        if f == db_page and (host.vault / dest).is_file():
+            new = set_front(new, title=flat._title(dest, flat._read(host, dest)))      # the name of the host's tab
         if new == text:
             shutil.copy2(src, ready(dest))
         else:
             write(dest, new)
     for f in p.files:
-        if f.split("/", 1)[0] in (flat.BRAIN, flat.PRIVATE) and f.endswith(".md") and f != flat.BRAIN_PAGE:
+        if f == db_page or f.split("/", 1)[0] in (flat.BRAIN, flat.PRIVATE) and f.endswith(".md") \
+                and f != flat.BRAIN_PAGE:
             fingerprints.setdefault(f, {})[content_sha((other.vault / f).read_bytes())] = p.copy.get(f, p.files[f])
 
+    for at, data in p.results.items():
+        connections.write_files((host.vault / at).parent, posixpath.basename(at).removesuffix(".json"), data)
     for f, at in p.same.items():
         _join_page(host, p, f, at, changed)
 
@@ -664,9 +709,12 @@ def _config(host: Brain, p: Plan) -> None:
                           if not isinstance(v, list) else _names(p, v) for k, v in s["place"].items()}
         config.setdefault("sources", []).append(s)
     ids = {c["id"] for c in host.connections()} | {s["id"] for s in host.sources()}
-    same = [(c.get("kind"), c.get("profile"), c.get("user"), c.get("machine")) for c in host.connections()]
+    same = {(c.get("kind"), c.get("profile"), c.get("user"), c.get("machine")): c for c in host.connections()}
     for c in p.other.connections():
-        if (c.get("kind"), c.get("profile"), c.get("user"), c.get("machine")) not in same:
+        mine = same.get((c.get("kind"), c.get("profile"), c.get("user"), c.get("machine")))
+        if mine:         # what both share, or the next update would leave out the other's runs
+            mine["share"] = list(dict.fromkeys([*(mine.get("share") or []), *(c.get("share") or [])]))
+        else:
             config.setdefault("connections", []).append(
                 {**c, "id": build._unique(f"{c['id']}-{p.name}" if c["id"] in ids else c["id"], ids)})
     # Its other settings (theme, sidebar, tabs, graph ...) are how its own site looks: the host's stay
