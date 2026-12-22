@@ -124,9 +124,12 @@ def unedited(data: bytes, recorded: str) -> bool:
     lines, so those are allowed to differ."""
     if hashlib.sha256(data).hexdigest() == recorded:
         return True
-    core = strip_generated(data).decode("utf-8", errors="replace").rstrip("\n")
-    return any(hashlib.sha256((core + tail).encode("utf-8")).hexdigest() == recorded
-               for tail in ("\n", "", "\n\n"))
+    # Records written before `sha` left the brain's own keys out counted the page's `nodes`:
+    # those are recognised with the keys still in.
+    cores = (strip_generated(data).decode("utf-8", errors="replace"),
+             GENERATED_RE.sub("\n", data.decode("utf-8", errors="replace")))
+    return any(hashlib.sha256((core.rstrip("\n") + tail).encode("utf-8")).hexdigest() == recorded
+               for core in cores for tail in ("\n", "", "\n\n"))
 
 
 def title_for(key: str, label: str = "Home") -> str:
