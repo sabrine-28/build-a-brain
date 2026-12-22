@@ -19,7 +19,8 @@ What goes where:
 - vault/raw/     The same file is kept once; different files with one name are both kept.
                  vault/sources/ (its old name) goes to vault/raw/ too.
 - vault/private/ Stays private: on this computer only, never committed.
-- brain.yml      Sources, connections, head nodes and project names are added to the host's.
+- brain.yml      Sources, connections, head nodes and the PDFs to publish are added to the host's.
+                 Its title, theme, tabs, sidebar and other settings stay, as does site/.
 - knowledge/     Reviewed connections and other files are added.
 
 Afterwards, groups of related pages from both brains that no node holds are offered as new
@@ -50,9 +51,6 @@ from brain.project import CONFIG, Brain, BrainError, git
 RAW, OLD_RAW = flat.FILES, structure.OLD_SOURCES
 WIKI_RE = re.compile(r"\[\[([^\]|#]+)(#[^\]|]*)?(\|[^\]]*)?\]\]")
 ASK_MAX = 10    # possible nodes asked about at the terminal; the rest are listed
-# brain.yml keys that are the host's own, or that are joined one by one below
-OWN_KEYS = {"title", "base_url", "layout", "paths", "site_folder", "head_nodes", "sources",
-            "connections"}
 
 
 @dataclass
@@ -671,17 +669,11 @@ def _config(host: Brain, p: Plan) -> None:
         if (c.get("kind"), c.get("profile"), c.get("user"), c.get("machine")) not in same:
             config.setdefault("connections", []).append(
                 {**c, "id": build._unique(f"{c['id']}-{p.name}" if c["id"] in ids else c["id"], ids)})
-    for key, value in theirs.items():
-        if key in OWN_KEYS:
-            continue
-        if key == "publish":
-            value = [p.files.get(str(v).strip("/").removeprefix("vault/"), v) for v in value or []]
-        if not config.get(key):
-            config[key] = value
-        elif isinstance(value, list) and isinstance(config[key], list):
-            config[key] += [v for v in value if v not in config[key]]
-        elif key == "projects" and isinstance(value, dict):
-            config[key] = {**value, **config[key]}
+    # Its other settings (theme, sidebar, tabs, graph ...) are how its own site looks: the host's stay
+    publish = [p.files.get(str(v).strip("/").removeprefix("vault/"), v) for v in theirs.get("publish") or []]
+    if publish:
+        mine = list(config.get("publish") or [])
+        config["publish"] = mine + [v for v in publish if v not in mine]
 
 
 def _lock(host: Brain, p: Plan) -> None:

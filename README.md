@@ -930,6 +930,9 @@ shared, run `brain sync` in both first.
 | The same wiki or repository | One source, its pages kept once; a copy edited in the incoming brain is kept beside the host's |
 | The same file in `vault/raw/` | Kept once; different files with one name are both kept |
 
+The site keeps the host's look: its title, theme, sidebar, tabs and `site/` stay as they are,
+and none of the other brain's are taken over. A new host starts with the standard look.
+
 Head nodes, sources, connections and reviewed connections are added to the host's. Private
 notes stay in `vault/private/`. Files the incoming brain's git ignores are left out.
 

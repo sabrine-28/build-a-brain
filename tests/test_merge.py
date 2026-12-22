@@ -452,3 +452,39 @@ def test_addresses_of_one_repository(text, key, name):
 
 def test_folders_are_not_urls():
     assert not any(merge._is_url(p) for p in ("my-brain", "../a/b", "C:\\brains\\one", "team.yml", "~/x@y"))
+
+
+# ------------------------------------------------------------------ settings
+
+
+LOOK = {"theme": "Pink Muted Rose", "sidebar": "directories", "graph": {"links": False}, "tabs": [{"People": "brain/people.md"}],
+        "search_suggestions": ["laptop"], "task_limit": 5}
+
+
+def configure(folder, **keys):
+    b = project.load(folder)
+    b.config.update(keys)
+    b.save_config()
+    save(folder)
+
+
+def test_the_host_keeps_its_own_look(one, two, tmp_path):
+    configure(two, **LOOK, publish=["raw/plot.png"])
+    (two / "site").mkdir(exist_ok=True)
+    (two / "site/custom.scss").write_text("body { color: red }\n")
+    site = {p.name: p.read_bytes() for p in (one / "site").iterdir()}
+    merge.merge(str(one), str(two), "new", push=False)
+    assert not set(LOOK) & set(project.load(tmp_path / "new").config)
+    merge.merge(str(one), str(two), str(one))
+    config = project.load(one).config
+    assert not set(LOOK) & set(config) and config["title"] == "Lab"
+    assert config["publish"] == ["raw/plot-office.png"]         # about its files: comes along
+    assert {p.name: p.read_bytes() for p in (one / "site").iterdir()} == site
+
+
+def test_a_host_with_a_look_of_its_own_keeps_all_of_it(one, two):
+    configure(one, theme="Minimal", tabs=[{"Iron": "brain/Iron.md"}])
+    configure(two, **LOOK)
+    merge.merge(str(one), str(two), str(one))
+    config = project.load(one).config
+    assert config["theme"] == "Minimal" and config["tabs"] == [{"Iron": "brain/Iron.md"}] and "sidebar" not in config
