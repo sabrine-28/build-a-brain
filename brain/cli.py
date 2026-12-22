@@ -505,7 +505,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_sync)
 
     sub.add_parser("history", help="list local update/sync checkpoints").set_defaults(func=cmd_history)
-    p = sub.add_parser("undo", help="restore the state before the latest update/sync")
+    p = sub.add_parser("undo", help="restore the state before the latest update, sync, move, flatten, share or prune")
     p.add_argument("--dry-run", action="store_true", help="preview without restoring files or Git state")
     p.add_argument("--shared", action="store_true", help="create a corrective commit for the last sync's own commit; does not push")
     p.set_defaults(func=cmd_undo)

@@ -1171,9 +1171,9 @@ files has them moved out the next time brain writes it.
 The Quartz template in `brain/quartz/` is Quartz 4.5.2 (MIT licence, `brain/quartz/LICENSE.txt`)
 with added components (graph home page, top bar, Datasets dashboard).
 
-## Undo an update or sync
+## Undo the last action
 
-`brain update` and `brain sync` now save a local checkpoint before changing the
+`brain update`, `sync`, `move`, `flatten`, `share` and `prune` save a local checkpoint before changing the
 brain. One update command is one action, even when it imports several sources or
 only some sources succeed.
 
@@ -1183,7 +1183,7 @@ brain undo --dry-run
 brain undo
 ```
 
-Local undo restores the files changed by the most recent recorded update/sync,
+Local undo restores the files changed by the most recent of these that changed something,
 including imported assets and `brain.lock`. It also restores the pre-sync Git
 HEAD and staging state. Edits that existed before sync remain local edits, and
 unrelated edits made afterward remain in place. If later edits overlap affected

@@ -243,3 +243,16 @@ def test_shared_conflict_aborts_without_losing_later_commit(b, tmp_path):
     assert git(b.root, "rev-parse", "HEAD").stdout == head
     assert (b.vault / "index.md").read_bytes() == b"later committed change"
     assert not (b.root / ".git/REVERT_HEAD").exists()
+
+
+@pytest.mark.parametrize("action", ["move", "flatten", "share", "prune"])
+def test_every_checkpointed_action_can_be_undone(b, action):
+    write(b, "vault/page.md", b"before")
+    def change(record):
+        write(b, "vault/page.md", b"after")
+    history.run(b, action, change)
+    history.run(b, "prune", lambda record: 0)        # changed nothing: not what undo is about
+    history.undo(b)
+    assert (b.vault / "page.md").read_bytes() == b"before"
+    with pytest.raises(BrainError, match="No checkpoint"):
+        history.undo(b)
