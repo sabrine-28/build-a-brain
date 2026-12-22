@@ -348,3 +348,107 @@ def test_private_brains_are_refused(one, two, tmp_path):
         with pytest.raises(BrainError, match="is private"):
             merge.merge(str(one), str(two), str(host))
     assert tree(one) == before and not (tmp_path / "new").exists()
+
+
+# ------------------------------------------------------------------ git URLs
+
+
+@pytest.fixture
+def urls(one, two, tmp_path):
+    out = []
+    for folder in (one, two):
+        save(folder)
+        bare = tmp_path / "remotes" / f"{folder.name}-brain.git"
+        git(tmp_path, "clone", "-q", "--bare", str(folder), str(bare))
+        out.append(bare.as_uri())
+    return out
+
+
+def heads(tmp_path):
+    return [project.git(r, "rev-parse", "main").stdout for r in sorted((tmp_path / "remotes").iterdir())]
+
+
+@pytest.fixture
+def temp(tmp_path, monkeypatch):
+    folder = tmp_path / "temp"
+    folder.mkdir()
+    monkeypatch.setattr(merge.tempfile, "tempdir", str(folder))
+    return folder
+
+
+def test_a_url_into_a_folder(one, urls, temp, tmp_path):
+    before = heads(tmp_path)
+    assert main(["merge", str(one), urls[1], str(one)]) == 0
+    merged_ok(one)
+    assert (one / "vault/brain/Setup-office.md").is_file()
+    assert heads(tmp_path) == before and not list(temp.iterdir())
+
+
+def test_two_urls_into_a_new_brain(urls, temp, tmp_path):
+    merge.merge(*urls, "both", push=False)
+    merged_ok(tmp_path / "both")
+    assert not list(temp.iterdir())
+
+
+def test_a_url_as_the_host(urls, temp, tmp_path):
+    before = heads(tmp_path)
+    out = "\n".join(merge.merge(*urls, urls[1].removesuffix(".git")))
+    here = tmp_path / "two-brain"
+    merged_ok(here)
+    assert "Nothing was pushed" in out and str(here) in out
+    assert heads(tmp_path) == before and not list(temp.iterdir())
+    history.undo(history.load(here))
+    assert not project.git(here, "status", "--porcelain").stdout.strip()
+    with pytest.raises(BrainError, match="already exists"):
+        merge.merge(*urls, urls[1])
+    merge.merge(*urls, urls[1], folder=Path("elsewhere"))
+    merged_ok(tmp_path / "elsewhere")
+    assert main(["--root", str(tmp_path / "elsewhere"), "sync"]) == 0        # and then it can be shared
+    assert heads(tmp_path) != before
+
+
+def test_dry_run_with_urls_keeps_nothing(urls, temp, tmp_path):
+    before = set(tmp_path.iterdir())
+    out = "\n".join(merge.merge(*urls, urls[0], dry_run=True))
+    assert urls[0] in out and "brain/Setup.md -> brain/Setup-office.md" in out
+    assert set(tmp_path.iterdir()) == before and not list(temp.iterdir())
+
+
+def test_url_refusals_leave_nothing(urls, one, temp, tmp_path, monkeypatch):
+    before = set(tmp_path.iterdir())
+    def refused(why, *args, **kw):
+        with pytest.raises(BrainError, match=why) as e:
+            merge.merge(*map(str, args), **kw)
+        assert set(tmp_path.iterdir()) == before and not list(temp.iterdir())
+        return str(e.value)
+    refused("two different", urls[0], urls[0].removesuffix(".git"), "new")
+    refused("one of the two brains", *urls, "https://example.com/other.git")
+    refused("for a new host", *urls, urls[0], title="x")
+    refused("could not clone", one, (tmp_path / "nothing.git").as_uri(), one)
+    said = refused("could not clone", one, "https://me:s3cret@127.0.0.1:9/x/brain.git", one)
+    assert "s3cret" not in said and "127.0.0.1:9/x/brain.git" in said
+    monkeypatch.setattr(merge, "_apply", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        merge.merge(*urls, urls[0])
+    assert set(tmp_path.iterdir()) == before
+
+
+def test_a_url_brain_that_has_to_be_flattened(one, temp, tmp_path):
+    init(tmp_path / "folders", "Folders")
+    url = (tmp_path / "folders").as_uri()
+    with pytest.raises(BrainError, match="a clone of file://.*brain sync"):
+        merge.merge(str(one), url, str(one))
+
+
+@pytest.mark.parametrize("text, key, name", [
+    ("https://gitlab.com/Ada/My-Brain.git", "gitlab.com/ada/my-brain", "My-Brain"),
+    ("git@gitlab.com:ada/my-brain.git", "gitlab.com/ada/my-brain", "my-brain"),
+    ("ssh://git@gitlab.com/ada/my-brain/", "gitlab.com/ada/my-brain", "my-brain"),
+    ("https://me:token@gitlab.com/ada/my-brain", "gitlab.com/ada/my-brain", "my-brain")])
+def test_addresses_of_one_repository(text, key, name):
+    assert merge._is_url(text) and merge._url_key(text) == key and merge._repo_name(text) == name
+    assert "token" not in merge._shown(text)
+
+
+def test_folders_are_not_urls():
+    assert not any(merge._is_url(p) for p in ("my-brain", "../a/b", "C:\\brains\\one", "team.yml", "~/x@y"))

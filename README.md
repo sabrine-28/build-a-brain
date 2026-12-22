@@ -902,6 +902,19 @@ brain merge team-brain my-brain both-brain             # both go into a new brai
 brain merge team-brain my-brain both-brain.yml         # the same, with its settings in a recipe
 ```
 
+Either brain can be a git URL instead of a folder:
+
+```bash
+brain merge team-brain https://gitlab.com/ada/my-brain.git team-brain
+brain merge <url-1> <url-2> both-brain     # a new brain from two repositories
+brain merge <url-1> <url-2> <url-1>        # into the first: cloned to ./<its name> (or --dir)
+```
+
+A URL is cloned with the Git sign-in you already have, to a temporary folder that is removed
+afterwards; its repository is not changed. If the host is a URL, its clone stays on your
+computer with the merge in it, not pushed: look it over there, then `brain sync`. A clone
+holds what was pushed, so not private notes, nor edits nobody synced.
+
 The third name is the host. It is one of the two brains, or a new one, which is made as
 `brain build` makes one: with `--title`, `--head-node`, `--site`, `--group`, `--dir` and
 `--no-push`, or a recipe with `name`, `title`, `site`, `gitlab_group`, `head_nodes` and
