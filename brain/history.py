@@ -1,4 +1,5 @@
-"""Local, content-addressed checkpoints for CLI update/sync operations.
+"""Local, content-addressed checkpoints for CLI operations that change a brain (update, sync,
+move, flatten, share, prune, merge).
 
 Checkpoints are private to this clone, outside the published vault. Undo never
 force-pushes and never changes the source repositories or connected databases.
@@ -170,7 +171,7 @@ def list_history(brain):
     items = records(brain)
     return [f"{r['id']}  {r['action']}  {r['status']}" +
             ("  (undone)" if r.get("undone_by") else "") for r in reversed(items)] or [
-                "No recorded actions. Only future update/sync actions can be undone automatically."]
+                "No recorded actions. Only future actions can be undone automatically."]
 
 
 def _changed(before, after):
@@ -183,12 +184,20 @@ def _same_git(left, right):
             all(left[k] == right[k] for k in ("head", "branch", "merge", "staging")))
 
 
+def _did_nothing(record):
+    before, after = record["before"], record.get("after")
+    return after is not None and before["files"] == after["files"] and _same_git(before["git"], after["git"])
+
+
 def undo(brain, *, dry_run=False, shared=False):
     with _lock(brain):
         items = records(brain)
-        candidates = [r for r in items if r["action"] in ("update", "sync") and not r.get("undone_by")]
+        # A shared undo reverses the last sync, whatever was done here after it
+        candidates = [r for r in items if not r.get("undone_by") and
+                      (r["action"] in ("update", "sync") if shared else
+                       not r["action"].startswith("undo") and not _did_nothing(r))]
         if not candidates:
-            raise BrainError("No update/sync checkpoint to undo; older actions cannot be reconstructed automatically.")
+            raise BrainError("No checkpoint to undo; older actions cannot be reconstructed automatically.")
         target = candidates[-1]
         if "after" not in target:
             raise BrainError("The last action was interrupted before its final checkpoint. Preserve the history folder for manual recovery.")

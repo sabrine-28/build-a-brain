@@ -1,0 +1,350 @@
+"""brain merge: two flat brains into one of them, or into a new one."""
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from brain import build, history, merge, project, sources, structure
+from brain.check import check
+from brain.cli import main
+from brain.init import init
+from brain.pages import set_front, split_front_matter
+from brain.project import BrainError
+from conftest import URL, WIKI, git
+from test_brain import make_wiki
+
+
+@pytest.fixture(autouse=True)
+def env(tmp_path, monkeypatch):
+    for k in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{k}_NAME", "Ada")
+        monkeypatch.setenv(f"GIT_{k}_EMAIL", "ada@example.com")
+    monkeypatch.setenv("BUILD_A_BRAIN_CONFIG", str(tmp_path / "settings" / "config.yml"))
+    monkeypatch.chdir(tmp_path)
+
+
+def make(folder: Path, title: str, heads: dict, pages: dict) -> Path:
+    init(folder, title)
+    b = project.load(folder)
+    b.config.update(layout="flat", head_nodes=[{"name": n, "description": d} for n, d in heads.items()])
+    b.save_config()
+    for rel, text in pages.items():
+        path = b.vault / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text if isinstance(text, bytes) else text.encode())
+    structure.refresh(project.load(folder))
+    save(folder)
+    return folder
+
+
+def save(folder):
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "--allow-empty", "-m", "save")
+
+
+def page(title, body, **front):
+    return set_front(f"{body}\n", title=title, **front)
+
+
+def read(folder, rel):
+    return (folder / "vault" / rel).read_text(encoding="utf-8")
+
+
+def front(folder, rel):
+    return split_front_matter(read(folder, rel))[0]
+
+
+def tree(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*")
+            if p.is_file() and ".git" not in p.parts and p.name != "tasks.md"}   # tasks.md: not in checkpoints
+
+
+@pytest.fixture
+def one(tmp_path):
+    return make(tmp_path / "one", "Lab", {"materials": "what we study", "software": "codes"}, {
+        "brain/Iron.md": page("Iron", "Iron is a metal. ![p](raw/plot.png)", nodes=["materials"]),
+        "brain/Shared.md": page("Shared", "The same words.", nodes=["materials"], tags=["a"]),
+        "brain/Setup.md": page("Setup", "Install with pip.", nodes=["software"]),
+        "raw/plot.png": b"one", "raw/same.png": b"same"})
+
+
+@pytest.fixture
+def two(tmp_path):
+    return make(tmp_path / "two", "Office", {"materials": "stock we buy", "people": "who does what"}, {
+        "brain/Setup.md": page("Setup", "Ask Bo for a laptop.", nodes=["people"]),
+        "brain/Bo.md": page("Bo", "See [setup](brain/Setup.md) and [[brain/Setup]], not `[[Setup]]`. "
+                                  "![p](raw/plot.png) ![[plot.png]]", nodes=["people", "suppliers"]),
+        "brain/Shared.md": page("Shared", "The same words.", nodes=["people"], tags=["b"]),
+        "brain/suppliers.md": page("Suppliers", "Who sells.", node=True, part_of=["materials"]),
+        "raw/plot.png": b"two", "raw/same.png": b"same"})
+
+
+def merged_ok(folder):
+    """What every merge of the two fixtures gives, whichever is the host."""
+    assert check(project.load(folder))[0] == []
+    assert sorted(front(folder, "brain/Shared.md")["nodes"]) == ["materials", "people"]
+    assert sorted(front(folder, "brain/Shared.md")["tags"]) == ["a", "b"]
+    names = {n["name"]: n["description"] for n in structure.head_nodes(project.load(folder))}
+    assert set(names) == {"materials", "software", "people"}
+    assert "what we study" in names["materials"] and "stock we buy" in names["materials"]
+    assert front(folder, "brain/suppliers.md")["part_of"] == ["materials"]
+    assert "brain/Iron.md" in read(folder, "brain/materials.md") and "brain/suppliers.md" in read(folder, "brain/materials.md")
+    assert len(list((folder / "vault/raw").glob("same*.png"))) == 1
+
+
+def test_into_one_of_the_two(one, two, capsys):
+    before = tree(two)
+    assert main(["merge", str(one), str(two), str(one)]) == 0
+    assert tree(two) == before
+    merged_ok(one)
+    # different pages and files with one name are both kept, and links follow
+    assert "pip" in read(one, "brain/Setup.md") and "laptop" in read(one, "brain/Setup-office.md")
+    assert front(one, "brain/Setup-office.md")["title"] == "Setup (Office)"
+    bo = read(one, "brain/Bo.md")
+    assert "(brain/Setup-office.md)" in bo and "[[brain/Setup-office|Setup]]" in bo and "`[[Setup]]`" in bo
+    assert "(raw/plot-office.png)" in bo and "![[plot-office.png]]" in bo
+    assert (one / "vault/raw/plot-office.png").read_bytes() == b"two"
+    report = next((one / "knowledge").glob("merged-office-*.md")).read_text()
+    assert "`brain/Setup.md` and `brain/Setup-office.md`" in report
+    assert "brain undo" in capsys.readouterr().out
+
+
+def test_host_can_be_the_second(one, two):
+    merge.merge(str(one), str(two), str(two))
+    merged_ok(two)
+    assert "pip" in read(two, "brain/Setup-lab.md")
+    assert not (one / "vault/brain/Bo.md").exists()
+
+
+def test_dry_run_and_undo(one, two):
+    before = tree(one)
+    out = "\n".join(merge.merge(str(one), str(two), str(one), dry_run=True))
+    assert "brain/Setup.md -> brain/Setup-office.md" in out and tree(one) == before
+    assert "nothing created" in merge.merge(str(one), str(two), "both", dry_run=True)[-1]
+    assert not Path("both").exists() and tree(one) == before
+    merge.merge(str(one), str(two), str(one))
+    history.undo(history.load(one))
+    now = {k: v for k, v in tree(one).items() if not k.startswith(".brain/")}
+    assert now == {k: v for k, v in before.items() if not k.startswith(".brain/")}
+
+
+def test_merging_again_adds_only_what_is_new(one, two):
+    merge.merge(str(one), str(two), str(one))
+    save(one)
+    # joined by hand after the first merge
+    (one / "vault/brain/Setup-office.md").unlink()
+    (one / "vault/brain/Bo.md").write_text(read(one, "brain/Bo.md").replace("Setup-office", "Setup") + "\nMore.\n")
+    structure.refresh(project.load(one))
+    (two / "vault/brain/New.md").write_text(page("New", "Fresh.", nodes=["people"]))
+    before = set(tree(one))
+    merge.merge(str(one), str(two), str(one))
+    added = {f for f in set(tree(one)) - before if f.startswith("vault/")}
+    assert added == {"vault/brain/New.md"}
+    assert "More." in read(one, "brain/Bo.md")
+
+
+def test_into_a_new_brain(one, two, tmp_path):
+    before = tree(one), tree(two)
+    out = merge.merge(str(one), str(two), "both", title="Both", head_nodes=["ideas: loose ideas"])
+    both = tmp_path / "both"
+    assert (tree(one), tree(two)) == before
+    assert project.load(both).title == "Both" and "ideas" in str(project.load(both).config["head_nodes"])
+    assert "Local only" in "\n".join(out)
+    assert not project.git(both, "status", "--porcelain").stdout.strip()
+    b = project.load(both)
+    b.config["head_nodes"] = [n for n in b.config["head_nodes"] if n["name"] != "ideas"]
+    b.save_config()
+    (both / "vault/brain/ideas.md").unlink()
+    structure.refresh(project.load(both))
+    merged_ok(both)
+
+
+def test_new_brain_from_a_recipe_is_pushed(one, two, tmp_path, monkeypatch):
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    monkeypatch.setattr(build, "remote_for", lambda recipe: str(remote))
+    (tmp_path / "team.yml").write_text("name: team\ntitle: Team\nsite: https://team.example.com/brain\n"
+                                       "paths: {contents: overview}\n")
+    merge.merge(str(one), str(two), "team.yml")
+    team = tmp_path / "team"
+    assert project.load(team).config["base_url"] == "team.example.com/brain"
+    assert (team / ".gitlab-ci.yml").is_file() and (team / "vault/overview/index.md").is_file()
+    pushed = project.git(remote, "ls-tree", "-r", "--name-only", "main").stdout
+    assert "vault/brain/Bo.md" in pushed
+
+
+def test_refusals(one, two, tmp_path):
+    def refused(why, *args, **kw):
+        with pytest.raises(BrainError, match=why):
+            merge.merge(*map(str, args), **kw)
+    refused("two different", one, one, one)
+    refused("not a brain", one, one / "vault", one)
+    third = make(tmp_path / "three", "Three", {"x": "y"}, {})
+    refused("another brain", one, two, third)
+    refused("not an empty", one, two, tmp_path)
+    refused("inside", one, two, one / "new")
+    refused("for a new host", one, two, one, title="x")
+    init(tmp_path / "folders", "Folders")
+    refused("brain flatten", one, tmp_path / "folders", one)
+
+
+def test_a_failed_new_brain_leaves_nothing(one, two, tmp_path, monkeypatch):
+    monkeypatch.setattr(merge, "_knowledge", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        merge.merge(str(one), str(two), "both")
+    assert not (tmp_path / "both").exists()
+
+
+# ------------------------------------------------------------------ nodes
+
+
+def test_a_node_with_the_name_of_a_page_is_renamed(one, tmp_path):
+    other = make(tmp_path / "other", "Other", {"iron": "all about it"},
+                 {"brain/Ore.md": page("Ore", "Dug up.", nodes=["iron"])})
+    merge.merge(str(one), str(other), str(one))
+    assert "iron-other" in {n["name"] for n in structure.head_nodes(project.load(one))}
+    assert front(one, "brain/Ore.md")["nodes"] == ["iron-other"]
+    assert "is a metal" in read(one, "brain/Iron.md")
+
+
+def test_node_pages_that_both_say_something(one, two):
+    for folder, text in ((one, "Our own words on materials."), (two, "Other words on stock.")):
+        path = folder / "vault/brain/materials.md"
+        path.write_text(path.read_text().replace("what we study", text).replace("stock we buy", text))
+    merge.merge(str(one), str(two), str(one))
+    assert "Our own words" in read(one, "brain/materials.md")
+    kept = front(one, "brain/materials-office.md")
+    assert kept["nodes"] == ["materials"] and "node" not in kept
+    assert "Other words" in read(one, "brain/materials-office.md")
+
+
+def test_nodes_never_sit_under_themselves(tmp_path):
+    a = make(tmp_path / "a", "A", {"top": "t"}, {"brain/x.md": page("x", "x", node=True, part_of=["y"]),
+                                                 "brain/y.md": page("y", "y", node=True, part_of=["top"])})
+    b = make(tmp_path / "b", "B", {"top": "t"}, {"brain/y.md": page("y", "y", node=True, part_of=["x"]),
+                                                 "brain/x.md": page("x", "x", node=True, part_of=["top"])})
+    merge.merge(str(a), str(b), str(a))
+    assert front(a, "brain/x.md")["part_of"] == ["y", "top"] and front(a, "brain/y.md")["part_of"] == ["top"]
+
+
+@pytest.fixture
+def related(tmp_path):
+    text = "Ferroelectric hysteresis polarisation switching domains, sample {}."
+    return [make(tmp_path / n, n.upper(), {"work": "all"},
+                 {f"brain/{n}{i}.md": page(f"{n}{i}", text.format(i), nodes=["work"]) for i in range(3)})
+            for n in ("a", "b")]
+
+
+def test_new_nodes_across_both(related):
+    a, b = related
+    asked = []
+    out = "\n".join(merge.merge(str(a), str(b), str(a), ask=lambda g, titles: asked.append(g)))
+    assert len(asked) == 1 and len(asked[0]["pages"]) == 6 and "could become nodes" in out
+    assert "Possible nodes" in next((a / "knowledge").glob("merged-*.md")).read_text()
+    history.undo(history.load(a))
+    merge.merge(str(a), str(b), str(a), ask=lambda g, titles: "Ferroelectrics: switching")
+    assert front(a, "brain/ferroelectrics.md")["part_of"] == ["work"]
+    assert front(a, "brain/b1.md")["nodes"] == ["work", "ferroelectrics"]
+    assert "brain/b1.md" in read(a, "brain/ferroelectrics.md")
+
+
+def test_groups_one_brain_already_had_are_not_offered(related, tmp_path):
+    a, _b = related
+    shutil.copytree(a, tmp_path / "fork")
+    (tmp_path / "fork/vault/brain/other.md").write_text(page("Other", "Unlike.", nodes=["work"]))
+    out = "\n".join(merge.merge(str(a), str(tmp_path / "fork"), str(a), new_nodes=True))
+    assert "could become nodes" not in out
+    assert all(split_front_matter(f.read_text())[0].get("part_of") is None for f in (a / "vault/brain").glob("*.md"))
+
+
+def test_new_nodes_without_asking(related):
+    a, b = related
+    merge.merge(str(a), str(b), str(a), new_nodes=True)
+    made = [p for p in (a / "vault/brain").glob("*.md") if split_front_matter(p.read_text())[0].get("part_of") == ["work"]]
+    assert len(made) == 1
+
+
+# ------------------------------------------------------------------ sources
+
+
+def test_a_source_both_import_is_one_source(tmp_path):
+    wiki = make_wiki(tmp_path / "proj.wiki", WIKI)
+    a = make(tmp_path / "a", "A", {"work": "all"}, {})
+    b = make(tmp_path / "b", "B", {"work": "all"}, {})
+    for folder in (a, b):
+        sources.add(project.load(folder), str(wiki), wiki_urls=[URL], node="work")
+        structure.refresh(project.load(folder))
+    edited = b / "vault/brain/Installing.md"
+    edited.write_text(edited.read_text() + "\nEdited in B.\n")
+    merge.merge(str(a), str(b), str(a))
+    brain = project.load(a)
+    assert len(brain.sources()) == 1
+    assert not (a / "vault/brain/Getting-started-b.md").exists()
+    copy = front(a, "brain/Installing-b.md")
+    assert "Edited in B." in read(a, "brain/Installing-b.md") and "source_path" not in copy
+    assert sources.update(brain, brain.sources()[0]["id"]).kept_edited == []
+
+
+def test_a_new_source_keeps_being_updated(tmp_path, one):
+    files = {"Home.md": "Home.\n", "Setup.md": "From the wiki.\n", "Use.md": "See [setup](Setup).\n"}
+    wiki = make_wiki(tmp_path / "other.wiki", files)
+    b = make(tmp_path / "b", "B", {"work": "all"}, {})
+    sources.add(project.load(b), str(wiki), node="work")
+    structure.refresh(project.load(b))
+    merge.merge(str(one), str(b), str(one))
+    assert "brain/Setup-b.md" in read(one, "brain/Use.md")      # renamed, links rewritten: still not edited
+    (wiki / "Setup.md").write_text("Newer.\n")
+    (wiki / "Use.md").write_text("Now see [setup](Setup).\n")
+    git(wiki, "commit", "-qam", "newer")
+    brain = project.load(one)
+    report = sources.update(brain, brain.sources()[0]["id"])
+    assert report.kept_edited == [], report
+    assert "Newer." in read(one, "brain/Setup-b.md")
+    assert "Now see" in read(one, "brain/Use.md") and "brain/Setup-b.md" in read(one, "brain/Use.md")
+    assert "pip" in read(one, "brain/Setup.md")
+
+
+# ------------------------------------------------------------------ private notes and the rest
+
+
+def test_private_notes_and_ignored_files_stay_out_of_a_shared_brain(one, two):
+    (two / "vault/private").mkdir(exist_ok=True)
+    (two / "vault/private/salary.md").write_text(page("Salary", "Shh.", private=True))
+    (two / ".gitignore").write_text((two / ".gitignore").read_text() + "vault/raw/secret.png\n")
+    (two / "vault/raw/secret.png").write_bytes(b"x")
+    out = "\n".join(merge.merge(str(one), str(two), str(one)))
+    assert "1 files that Office's git ignores were left out" in out
+    assert not (one / "vault/raw/secret.png").exists()
+    git(one, "add", "-A")
+    staged = project.git(one, "diff", "--cached", "--name-only").stdout + (one / "brain.lock").read_text()
+    assert (one / "vault/private/salary.md").is_file() and "salary" not in staged
+
+
+def test_reviewed_connections_come_along(one, two):
+    rel = [{"source": "brain/Bo.md", "target": "brain/Setup.md", "type": "wrote", "reason": "Bo wrote it."}]
+    (two / "knowledge/relationships.json").write_text(json.dumps(rel))
+    merge.merge(str(one), str(two), str(one))
+    assert json.loads((one / "knowledge/relationships.json").read_text())[0]["target"] == "brain/Setup-office.md"
+    assert "Bo wrote it." in read(one, "brain/Bo.md") and check(project.load(one))[0] == []
+
+
+def test_old_sources_folder_goes_to_raw(one, two):
+    (two / "vault/sources").mkdir()
+    (two / "vault/sources/report.txt").write_text("r")
+    (two / "vault/brain/Bo.md").write_text(page("Bo", "See [r](sources/report.txt).", nodes=["people"]))
+    merge.merge(str(one), str(two), str(one))
+    assert "(raw/report.txt)" in read(one, "brain/Bo.md") and (one / "vault/raw/report.txt").is_file()
+    assert (two / "vault/sources").is_dir()
+
+
+def test_private_brains_are_refused(one, two, tmp_path):
+    b = project.load(two)
+    b.config["private"] = True
+    b.save_config()
+    before = tree(one)
+    for host in (one, two, "new"):
+        with pytest.raises(BrainError, match="is private"):
+            merge.merge(str(one), str(two), str(host))
+    assert tree(one) == before and not (tmp_path / "new").exists()

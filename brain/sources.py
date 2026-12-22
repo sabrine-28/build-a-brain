@@ -36,7 +36,7 @@ import yaml
 from brain import moves, upstream
 from brain.project import Brain, BrainError, git
 from brain.links import find_targets, wiki_path
-from brain.pages import carry_keys, read_tree, split_front_matter, title_for, unedited
+from brain.pages import content_sha, carry_keys, read_tree, split_front_matter, title_for, unedited
 
 TOC_RE = re.compile(r"^[ \t]*\[\[_TOC_\]\][ \t]*\r?\n?", re.MULTILINE)
 FOLDER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*")
@@ -341,6 +341,15 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _record(origin: str, written: bytes, planned: bytes) -> dict:
+    """brain.lock's entry for an imported file: `sha` of what was written, as `unedited` compares
+    it (the page's `nodes` left out), and `src`, the source's version, when that differs."""
+    record = {"from": origin, "sha": content_sha(written)}
+    if record["sha"] != sha(planned):
+        record["src"] = sha(planned)
+    return record
+
+
 def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = None,
         label: str | None = None, branch: str | None = None, wiki_urls: list[str] | None = None,
         path: str | None = None, docs_first: bool = False, exclude: list[str] | None = None,
@@ -413,7 +422,7 @@ def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = 
     brain.config.setdefault("sources", []).append(source)
     brain.lock.setdefault("sources", {})[sid] = {
         "commit": snapshot.commit, "imported": dt.date.today().isoformat(),
-        "files": {rel: {"from": plan.origin[rel], "sha": sha(data)} for rel, data in plan.files.items()},
+        "files": {rel: _record(plan.origin[rel], data, data) for rel, data in plan.files.items()},
     }
     brain.save_config()
     brain.save_lock()
@@ -493,10 +502,7 @@ def _add_flat(brain: Brain, url: str, *, sid, folder, label, branch, wiki_urls, 
     for planned, data in plan.files.items():
         out = flat.with_nodes(_remapped(data, planned, dest), nodes_for[planned])
         _write(brain.vault / dest[planned], out)
-        record = {"from": plan.origin[planned], "sha": sha(out)}
-        if out != data:
-            record["src"] = sha(data)
-        records[dest[planned]] = record
+        records[dest[planned]] = _record(plan.origin[planned], out, data)
     brain.config.setdefault("sources", []).append(source)
     brain.lock.setdefault("sources", {})[sid] = {
         "commit": snapshot.commit, "imported": dt.date.today().isoformat(), "files": records}
@@ -721,10 +727,7 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
                                      if current[p] in writes and p.endswith(".md")})
     for rel, (data, planned) in writes.items():
         _write(brain.vault / rel, data)
-        record = {"from": plan.origin[planned], "sha": sha(data)}
-        if data != plan.files[planned]:
-            record["src"] = sha(plan.files[planned])
-        files[rel] = record
+        files[rel] = _record(plan.origin[planned], data, plan.files[planned])
     gone = set(report.gone_upstream)
     for rel, rec in list(files.items()):
         if rel in gone:

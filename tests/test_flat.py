@@ -8,7 +8,7 @@ from brain import flat, moves, pages, project, site, sources, structure
 from brain.pages import split_front_matter
 from brain.project import BrainError
 from conftest import git
-from test_brain import added, brain_dir, commit_all, wiki  # noqa: F401  (fixtures)
+from test_brain import added, brain_dir, commit_all, make_wiki, wiki  # noqa: F401  (fixtures)
 from test_structure import NODES
 
 
@@ -502,3 +502,38 @@ def test_notes_follow_raw_folders_and_folders_never_change_nodes(brain_dir, wiki
     b.save_config()
     with pytest.raises(BrainError, match="nodes .* or directories"):
         site.prepare(project.load(brain_dir), site.template())
+
+
+@pytest.mark.parametrize("old_record", [False, True])
+def test_pages_imported_into_a_node_keep_being_refreshed(tmp_path, brain_dir, old_record):
+    wiki = make_wiki(tmp_path / "w.wiki", {"Home.md": "Home.\n", "Setup.md": "From the wiki.\n",
+                                           "Use.md": "See [setup](Setup).\n"})
+    b = brain_dir
+    brain = project.load(b)
+    brain.config.update(layout="flat", head_nodes=[{"name": "work", "description": "all"}])
+    brain.save_config()
+    structure.refresh(project.load(b))
+
+    def read(rel):
+        return (b / "vault" / rel).read_text(encoding="utf-8")
+    sources.add(project.load(b), str(wiki), node="work")
+    if old_record:     # as brains recorded it before: the page's nodes counted
+        brain = project.load(b)
+        for f, r in brain.lock["sources"]["w-wiki"]["files"].items():
+            r.setdefault("src", r["sha"])
+            r["sha"] = sources.sha((b / "vault" / f).read_bytes())
+        brain.save_lock()
+    for text in ("Newer.", "Newest."):
+        structure.refresh(project.load(b))
+        assert "brain:related" in read("brain/Setup.md")
+        (wiki / "Setup.md").write_text(text + "\n")
+        git(wiki, "commit", "-qam", text)
+        report = sources.update(project.load(b), "w-wiki")
+        assert report.refreshed == ["brain/Setup.md"] and report.kept_edited == []
+        assert text in read("brain/Setup.md") and front(b / "vault/brain/Setup.md")["nodes"] == ["work"]
+    structure.refresh(project.load(b))
+    path = b / "vault/brain/Setup.md"
+    path.write_text(path.read_text().replace("Newest.", "Mine."))      # a real edit is still kept
+    (wiki / "Setup.md").write_text("Later.\n")
+    git(wiki, "commit", "-qam", "later")
+    assert sources.update(project.load(b), "w-wiki").kept_edited == ["brain/Setup.md"]
