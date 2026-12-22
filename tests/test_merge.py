@@ -630,3 +630,30 @@ def test_update_repairs_pages_given_a_second_header(one, end):
     assert (got["title"], got["source"], got["part_of"], got["nodes"]) == ("Toolkit", "w", ["software"], ["materials", "software"])
     assert "\n---\n\nA line above, not a header.\n\n---\n" in read(one, "brain/Rule.md")
     assert "two headers" not in "\n".join(structure.refresh(project.load(one)))
+
+
+def test_turning_mirror_on_brings_in_what_was_kept(tmp_path):
+    wiki = make_wiki(tmp_path / "w.wiki", {"Home.md": "Home.\n", "Setup.md": "Old.\n", "Gone.md": "Gone.\n", "Tool.md": "Tool.\n"})
+    b = make(tmp_path / "b", "B", {"work": "all"}, {})
+    sources.add(project.load(b), str(wiki), node="work")
+    structure.refresh(project.load(b))
+    for name in ("Setup", "Gone"):
+        path = b / f"vault/brain/{name}.md"
+        path.write_text(path.read_text() + "\nMine.\n")
+    path = b / "vault/brain/Tool.md"
+    path.write_text(set_front(path.read_text(), node=True, part_of=["work"], nodes=None))
+    (wiki / "Setup.md").write_text("New.\n")
+    (wiki / "Tool.md").write_text("New tool.\n")
+    (wiki / "Gone.md").unlink()
+    git(wiki, "commit", "-qam", "new")
+    assert sources.update(project.load(b), "w-wiki").kept_edited == ["brain/Setup.md"]
+    assert sources.update(project.load(b), "w-wiki").refreshed == []         # nothing new in the source
+    brain = project.load(b)
+    brain.source("w-wiki")["mirror"] = True
+    brain.save_config()
+    report = sources.update(project.load(b), "w-wiki")
+    assert report.refreshed == ["brain/Setup.md"] and report.removed == ["brain/Gone.md"]
+    assert "New." in read(b, "brain/Setup.md") and "Mine." not in read(b, "brain/Setup.md")
+    assert front(b, "brain/Setup.md")["nodes"] == ["work"]
+    assert "New tool." not in read(b, "brain/Tool.md")                       # a node's page: the brain's own
+    assert "up to date" in "\n".join(sources.update(project.load(b), "w-wiki").lines())

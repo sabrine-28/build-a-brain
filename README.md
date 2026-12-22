@@ -994,6 +994,8 @@ there since the last merge is kept beside the host's older copy.
 A source with `mirror: true` in `brain.yml` (or `brain add --mirror`) always follows the
 source: changes overwrite the brain's copy even if it was edited, and pages deleted in the
 source are removed. Use it for things nobody edits in the brain, such as a tool's docs.
+Turned on for a source already imported, the next `brain update` brings in what it had kept
+as edited. A node's own page stays the brain's, also then.
 
 Pages are found by where they came from, not by where they are: with `brain move`, or
 moved by hand (in Obsidian), a page keeps its `source` and `source_path` front matter, and
