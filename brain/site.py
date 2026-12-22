@@ -116,9 +116,10 @@ def build(brain: Brain, serve: bool = False, port: int = 8080) -> str:
     dest = prepare(brain, src)
     _node_modules(src, dest)
     use_theme(brain, dest, node)
-    npx = shutil.which("npx") or shutil.which("npx.cmd")
     out = brain.root / "public"
-    cmd = [npx, "quartz", "build", "-d", str(brain.vault), "-o", str(out)]
+    # Quartz's own launcher, run by node: through npx it needs to be executable, and npx
+    # makes a copy of its own of the build folder to run it from
+    cmd = [node, str(dest / "quartz" / "bootstrap-cli.mjs"), "build", "-d", str(brain.vault), "-o", str(out)]
     if serve:
         cmd += ["--serve", "--port", str(port)]
         print(f"Serving at http://localhost:{port} (Ctrl+C to stop)", flush=True)

@@ -109,14 +109,47 @@ def refresh(brain: Brain, conn: dict, collect=None) -> str:
         collect = _exporter(conn)
     data = collect(settings, conn["share"])
     folder = brain.vault / results_dir(brain)
-    write_files(folder, _slug(conn["user"]), data)
+    name = file_name(brain, conn)
+    write_files(folder, name, data)
     n = len(data.get("processes", []))
-    line = f"{conn['id']}: {n} processes -> vault/{results_dir(brain)}/{_slug(conn['user'])}.md"
+    line = f"{conn['id']}: {n} processes -> vault/{results_dir(brain)}/{name}.md"
     if not n:
         line += (f" (nothing found in {', '.join(conn['share'])} in AiiDA profile {conn['profile']}: "
                  f"check the group labels or folders, and the exporter"
                  f"{' ' + conn['exporter'] if conn.get('exporter') else ''})")
     return line
+
+
+def file_name(brain: Brain, conn: dict) -> str:
+    """The person's name. Someone with a second AiiDA profile (two brains merged) has a file
+    for each: the later connection's is named after its id, or they would replace each other."""
+    name = _slug(conn["user"])
+    for c in brain.connections():
+        if c.get("id") == conn.get("id"):
+            break
+        if c.get("kind") == "aiida" and _slug(str(c.get("user") or "")) == name:
+            return _slug(str(conn["id"]).removeprefix("aiida-"))
+    return name
+
+
+def join_results(mine: dict, theirs: dict) -> dict | None:
+    """Two exports of one AiiDA profile as one: every run of both, the newer export's version
+    of a run in both. None if they are of different profiles."""
+    def source(data):
+        s = data.get("source") or {}
+        return s.get("profile"), s.get("machine")
+    if source(mine) != source(theirs):
+        return None
+    old, new = sorted((mine, theirs), key=lambda d: str(d.get("generated") or ""))
+    rows = {}
+    for data in (old, new):
+        for r in data.get("processes") or []:
+            rows[str(r.get("uuid") or r.get("pk") or json.dumps(r, sort_keys=True))] = r
+    out = {**new, "processes": sorted(rows.values(), key=lambda r: str(r.get("ctime") or ""), reverse=True)}
+    groups = [g for d in (mine, theirs) for g in (d.get("source") or {}).get("groups") or []]
+    if groups:
+        out["source"] = {**(new.get("source") or {}), "groups": list(dict.fromkeys(groups))}
+    return out
 
 
 def installed_exporters() -> dict[str, str]:

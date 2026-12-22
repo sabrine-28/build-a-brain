@@ -902,6 +902,19 @@ brain merge team-brain my-brain both-brain             # both go into a new brai
 brain merge team-brain my-brain both-brain.yml         # the same, with its settings in a recipe
 ```
 
+Either brain can be a git URL instead of a folder:
+
+```bash
+brain merge team-brain https://gitlab.com/ada/my-brain.git team-brain
+brain merge <url-1> <url-2> both-brain     # a new brain from two repositories
+brain merge <url-1> <url-2> <url-1>        # into the first: cloned to ./<its name> (or --dir)
+```
+
+A URL is cloned with the Git sign-in you already have, to a temporary folder that is removed
+afterwards; its repository is not changed. If the host is a URL, its clone stays on your
+computer with the merge in it, not pushed: look it over there, then `brain sync`. A clone
+holds what was pushed, so not private notes, nor edits nobody synced.
+
 The third name is the host. It is one of the two brains, or a new one, which is made as
 `brain build` makes one: with `--title`, `--head-node`, `--site`, `--group`, `--dir` and
 `--no-push`, or a recipe with `name`, `title`, `site`, `gitlab_group`, `head_nodes` and
@@ -915,7 +928,12 @@ shared, run `brain sync` in both first.
 | Different pages with one name | Both kept: the incoming one becomes `<name>-<its brain>`, and links to it follow |
 | A node with the same name | One node with the pages of both. If both node pages say something, the incoming text becomes a page in the node |
 | The same wiki or repository | One source, its pages kept once; a copy edited in the incoming brain is kept beside the host's |
+| AiiDA results of the same person | Joined, run by run, and the groups shared from both; results from two AiiDA profiles are kept as two files |
+| The database page | The host's text, or the other's if the host's has only the standard text; if both were written in, both are kept |
 | The same file in `vault/raw/` | Kept once; different files with one name are both kept |
+
+The site keeps the host's look: its title, theme, sidebar, tabs and `site/` stay as they are,
+and none of the other brain's are taken over. A new host starts with the standard look.
 
 Head nodes, sources, connections and reviewed connections are added to the host's. Private
 notes stay in `vault/private/`. Files the incoming brain's git ignores are left out.

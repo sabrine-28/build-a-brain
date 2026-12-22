@@ -4,7 +4,9 @@
     brain merge brain-1 brain-2 new-brain      both go into a new brain (made here)
     brain merge brain-1 brain-2 new-brain.yml  the same, with its settings in a recipe
 
-The host is one of the two brains, or a new one. A new host is made as `brain build` makes
+A brain is a folder or a git URL. A URL is cloned to a temporary folder and only read,
+unless it is the host: then it is cloned here, and `brain sync` in that clone shares the
+merge. The host is one of the two brains, or a new one. A new host is made as `brain build` makes
 one: its name (or a recipe with name, title, site, gitlab_group, head_nodes, paths), and a
 new repository if `brain config` has a GitLab address and group. A brain that is not the
 host is only read, never changed. Both must be flat (`brain flatten`).
@@ -17,7 +19,11 @@ What goes where:
 - vault/raw/     The same file is kept once; different files with one name are both kept.
                  vault/sources/ (its old name) goes to vault/raw/ too.
 - vault/private/ Stays private: on this computer only, never committed.
-- brain.yml      Sources, connections, head nodes and project names are added to the host's.
+- brain.yml      Sources, connections, head nodes and the PDFs to publish are added to the host's.
+                 Its title, theme, tabs, sidebar and other settings stay, as does site/.
+- database/      Results of one person from one AiiDA profile are joined, run by run; from two
+                 profiles, both files are kept. The page keeps the host's text, or gets the
+                 other's if the host's says nothing of its own.
 - knowledge/     Reviewed connections and other files are added.
 
 Afterwards, groups of related pages from both brains that no node holds are offered as new
@@ -34,12 +40,13 @@ import json
 import posixpath
 import re
 import shutil
+import tempfile
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from brain import build, check, flat, gitsync, history, moves, project, structure
-from brain.init import init
+from brain import build, check, connections, flat, gitsync, history, moves, project, structure
+from brain.init import DATASETS, init
 from brain.links import _inside, code_mask
 from brain.pages import BRAIN_KEYS, GENERATED_RE, content_sha, set_front, split_front_matter, unedited
 from brain.project import CONFIG, Brain, BrainError, git
@@ -47,9 +54,6 @@ from brain.project import CONFIG, Brain, BrainError, git
 RAW, OLD_RAW = flat.FILES, structure.OLD_SOURCES
 WIKI_RE = re.compile(r"\[\[([^\]|#]+)(#[^\]|]*)?(\|[^\]]*)?\]\]")
 ASK_MAX = 10    # possible nodes asked about at the terminal; the rest are listed
-# brain.yml keys that are the host's own, or that are joined one by one below
-OWN_KEYS = {"title", "base_url", "layout", "paths", "site_folder", "head_nodes", "sources",
-            "connections"}
 
 
 @dataclass
@@ -66,6 +70,7 @@ class Plan:
     as_page: dict[str, str] = field(default_factory=dict)     # a node's page kept as a page in that node
     sources: dict[str, str] = field(default_factory=dict)     # its source id -> id in the host
     untracked: set[str] = field(default_factory=set)          # edited copies of a page the host imports too
+    results: dict[str, dict] = field(default_factory=dict)    # the host's results file -> it, joined
     left_out: int = 0                                         # files its git ignores
 
     @property
@@ -98,8 +103,82 @@ def slug(text: str, limit: int = 60) -> str:
 def merge(one: str, two: str, host: str, *, title: str | None = None, site: str | None = None,
           group: str | None = None, folder: Path | None = None, head_nodes: list = (), push: bool = True,
           dry_run: bool = False, new_nodes: bool = False, ask=None) -> list[str]:
-    """`ask(group, titles)` gives a new node's "name: description", or None for no node."""
-    brains = [_open(one), _open(two)]
+    """`one`, `two` and `host` are folders or git URLs (the host's: one of the two again).
+    `ask(group, titles)` gives a new node's "name: description", or None for no node."""
+    options = dict(title=title, site=site, group=group, folder=folder, head_nodes=head_nodes, push=push,
+                   dry_run=dry_run, new_nodes=new_nodes, ask=ask)
+    urls = [_url_key(x) if _is_url(x) else None for x in (one, two)]
+    if urls[0] and urls[0] == urls[1]:
+        raise BrainError("give two different brains to merge")
+    at = None
+    if _is_url(host):
+        if _url_key(host) not in urls:
+            raise BrainError(f"{_shown(host)}: a host given as a git URL is one of the two brains, with the same URL. "
+                             "For a new brain give its name")
+        if title or site or group or head_nodes:
+            raise BrainError("--title, --site, --group and --head-node are for a new host brain")
+        at = urls.index(_url_key(host))
+    with tempfile.TemporaryDirectory(prefix="brain-merge-", ignore_cleanup_errors=True) as tmp:
+        given, made = [one, two], None
+        if at is not None and not dry_run:
+            made = (folder or Path.cwd() / _repo_name(host)).expanduser().resolve()
+            if made.exists() and (not made.is_dir() or any(made.iterdir())):
+                raise BrainError(f"{made} already exists: if it is your clone of this brain, give the folder instead "
+                                 "of the URL; else choose another with --dir")
+        existed = made is not None and made.exists()
+        try:
+            paths = [str(_clone(x, made if made and i == at else Path(tmp) / str(i) / _repo_name(x), whole=i == at))
+                     if urls[i] else x for i, x in enumerate(given)]
+            shown = {str(Path(p).expanduser().resolve()): _shown(x) for p, x, u in zip(paths, given, urls) if u}
+            if at is None:
+                return _merge(*paths, host, shown, **options)
+            out = _merge(*paths, paths[at], shown, **{**options, "folder": None})
+        except BaseException:
+            if made and made.exists():
+                build._remove(made)
+                if existed:
+                    made.mkdir()
+            raise
+    if made:
+        out.append(f"The merge is in {made}, a clone of {_shown(host)}: run these there. Nothing was pushed.")
+    return out
+
+
+def _is_url(text: str) -> bool:
+    return "://" in text or bool(re.match(r"^[\w.-]+@[\w.-]+:", text))
+
+
+def _shown(url: str) -> str:
+    """A URL without the name or token it may hold."""
+    return re.sub(r"(://)[^@/\s]+@", r"\1", url)
+
+
+def _url_key(url: str) -> str:
+    """The same for the https and ssh addresses of one repository."""
+    return _address(url).lower()
+
+
+def _address(url: str) -> str:
+    url = _shown(url.strip())
+    url = re.sub(r"^\w[\w+.-]*://", "", url) if "://" in url else url.split("@", 1)[1].replace(":", "/", 1)
+    return url.rstrip("/").removesuffix(".git").rstrip("/")
+
+
+def _repo_name(url: str) -> str:
+    return re.sub(r"[^\w.-]+", "-", _address(url).rsplit("/", 1)[-1]).strip("-.") or "brain"
+
+
+def _clone(url: str, dest: Path, *, whole: bool) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    done = git(dest.parent, "clone", "--quiet", *([] if whole else ["--depth", "1"]), "--", url, str(dest))
+    if done.returncode:
+        raise BrainError(f"could not clone {_shown(url)}:\n{_shown((done.stderr or done.stdout).strip())}")
+    return dest
+
+
+def _merge(one, two, host, shown, *, title, site, group, folder, head_nodes, push, dry_run, new_nodes, ask) -> list[str]:
+    """merge(), once both brains are folders. `shown`: the URL of each one that was cloned."""
+    brains = [_open(one, shown), _open(two, shown)]
     if brains[0].root == brains[1].root:
         raise BrainError("give two different brains to merge")
     root = Path(host).expanduser().resolve()
@@ -111,7 +190,7 @@ def merge(one: str, two: str, host: str, *, title: str | None = None, site: str 
             raise BrainError("--title, --site, --group, --dir and --head-node are for a new host brain")
         other = next(b for b in brains if b is not target)
         if dry_run:
-            return [f"Into {target.title} ({target.root})", *plan(target, other).summary(),
+            return [f"Into {target.title} ({shown.get(str(target.root), target.root)})", *plan(target, other).summary(),
                     "(dry run: nothing changed)"]
 
         def perform(record):
@@ -122,17 +201,19 @@ def merge(one: str, two: str, host: str, *, title: str | None = None, site: str 
                      dry_run, new_nodes, ask)
 
 
-def _open(path: str) -> Brain:
+def _open(path: str, shown: dict[str, str]) -> Brain:
     root = Path(path).expanduser().resolve()
+    url = shown.get(str(root))
     if not (root / CONFIG).is_file():
-        raise BrainError(f"{path} is not a brain (no {CONFIG} in it)")
+        raise BrainError(f"{url or path} is not a brain (no {CONFIG} in it)")
     brain = project.load(root)
     if brain.config.get("private") is True:
         # This version would commit and push it like any other brain
         raise BrainError(f"{brain.title} is private (`private: true` in brain.yml): it cannot be merged, "
                          "because the result would be shared")
     if not flat.is_flat(brain):
-        raise BrainError(f"{brain.title} is organised by folders: convert it first with `brain flatten` in {root} "
+        raise BrainError(f"{brain.title} is organised by folders: convert it first with `brain flatten` in "
+                         f"{f'a clone of {url}, then `brain sync`' if url else root} "
                          "(it needs head nodes: `brain build --configure`)")
     return brain
 
@@ -258,6 +339,7 @@ def plan(host: Brain, other: Brain, *, again: bool = True) -> Plan:
     theirs = _their_files(other, p)
     places = {f: _place(host, other, f) for f in theirs}
     texts = {f: t for f, t in flat._pages(other).items() if f in places}
+    db_page = f"{structure.database_dir(other)}/index.md"
 
     def claim(f: str, want: str) -> str:
         stem, ext = posixpath.splitext(posixpath.basename(want))
@@ -279,7 +361,7 @@ def plan(host: Brain, other: Brain, *, again: bool = True) -> Plan:
     def before(f: str) -> bool:
         """Merged by an earlier `brain merge` and not changed there since: what was done with
         it here (edited, joined by hand, deleted) stands."""
-        if f not in texts or content_sha((other.vault / f).read_bytes()) not in (merged.get(f) or {}):
+        if f not in texts and f != db_page or content_sha((other.vault / f).read_bytes()) not in (merged.get(f) or {}):
             return False
         to = merged[f][content_sha((other.vault / f).read_bytes())]
         seen = set()
@@ -303,13 +385,20 @@ def plan(host: Brain, other: Brain, *, again: bool = True) -> Plan:
             beside(f, want, at)
 
     # Pages every brain has: the host keeps its own
-    db = structure.database_dir(other)
-    for f in ("index.md", flat.BRAIN_PAGE, f"{structure.contents_dir(other)}/index.md", f"{db}/index.md"):
-        if f in places:
+    for f in ("index.md", flat.BRAIN_PAGE, f"{structure.contents_dir(other)}/index.md"):
+        if places.get(f) in here:
             p.files[f] = places[f]
-    for f in theirs:   # results are written again from AiiDA: the host's copy stays
-        if f.startswith(db + "/") and f not in p.files and places[f] in here:
-            p.files[f] = places[f]
+    if places.get(db_page) in here and not before(db_page):
+        at = places[db_page]
+        text, own, blank = _plain(flat._read(other, db_page)), _plain(flat._read(host, at)), ("", _plain(DATASETS))
+        if text == own or text in blank:
+            p.files[db_page] = at
+        elif own in blank:
+            p.files[db_page] = p.copy[db_page] = at
+        else:
+            beside(db_page, at, None)
+            p.clashes.append((db_page, p.files[db_page], at))
+    _plan_results(host, p, places, here, names)
 
     _plan_sources(host, p, places, texts, put, beside, before)
     _plan_nodes(host, p, places, texts, put, claim, before)
@@ -317,6 +406,33 @@ def plan(host: Brain, other: Brain, *, again: bool = True) -> Plan:
         if f not in p.files and not before(f):
             put(f)
     return p
+
+
+def _plan_results(host, p, places, here, names) -> None:
+    """What people share from AiiDA: one .json (and the same as an .md) per person."""
+    folder = connections.results_dir(p.other)
+    listed = f"{folder}/index.json"
+    if listed in places:
+        p.files[listed] = places[listed]       # `brain site` writes it for each build
+    for f in [f for f in places if f.startswith(folder + "/") and f.endswith(".json") and f != listed]:
+        page, at = f.removesuffix(".json") + ".md", places[f]
+        if at not in here:
+            continue
+        pair = [x for x in (f, page) if x in places]
+        try:
+            mine, theirs = (json.loads((b.vault / x).read_text(encoding="utf-8")) for b, x in ((host, at), (p.other, f)))
+            joined = connections.join_results(mine, theirs)
+        except (ValueError, AttributeError, TypeError):
+            joined = None                      # not an export as `brain` knows it: keep both
+        for x in pair:
+            if joined is not None:
+                p.files[x] = places[x]
+                continue
+            stem, ext = posixpath.splitext(places[x])
+            p.files[x] = p.copy[x] = f"{stem}-{p.name}{ext}"
+            names.reserve(p.copy[x])
+        if joined is not None and joined != mine:
+            p.results[at] = joined
 
 
 def _their_files(other: Brain, p: Plan) -> list[str]:
@@ -455,6 +571,7 @@ def _plan_nodes(host, p, places, texts, put, claim, before) -> None:
 def _apply(host: Brain, p: Plan) -> None:
     other, changed = p.other, p.changed
     theirs = set(p.files)
+    db_page = f"{structure.database_dir(other)}/index.md"
 
     def ready(rel: str) -> Path:
         path = host.vault / rel
@@ -475,14 +592,19 @@ def _apply(host: Brain, p: Plan) -> None:
         new = moves._rewrite_page(text, f, dest, changed, theirs)
         if not dest.startswith(RAW + "/"):
             new = _page(p, f, _wiki(new, changed), flat._read(host, beside[f]) if f in beside else None)
+        if f == db_page and (host.vault / dest).is_file():
+            new = set_front(new, title=flat._title(dest, flat._read(host, dest)))      # the name of the host's tab
         if new == text:
             shutil.copy2(src, ready(dest))
         else:
             write(dest, new)
     for f in p.files:
-        if f.split("/", 1)[0] in (flat.BRAIN, flat.PRIVATE) and f.endswith(".md") and f != flat.BRAIN_PAGE:
+        if f == db_page or f.split("/", 1)[0] in (flat.BRAIN, flat.PRIVATE) and f.endswith(".md") \
+                and f != flat.BRAIN_PAGE:
             fingerprints.setdefault(f, {})[content_sha((other.vault / f).read_bytes())] = p.copy.get(f, p.files[f])
 
+    for at, data in p.results.items():
+        connections.write_files((host.vault / at).parent, posixpath.basename(at).removesuffix(".json"), data)
     for f, at in p.same.items():
         _join_page(host, p, f, at, changed)
 
@@ -587,22 +709,19 @@ def _config(host: Brain, p: Plan) -> None:
                           if not isinstance(v, list) else _names(p, v) for k, v in s["place"].items()}
         config.setdefault("sources", []).append(s)
     ids = {c["id"] for c in host.connections()} | {s["id"] for s in host.sources()}
-    same = [(c.get("kind"), c.get("profile"), c.get("user"), c.get("machine")) for c in host.connections()]
+    same = {(c.get("kind"), c.get("profile"), c.get("user"), c.get("machine")): c for c in host.connections()}
     for c in p.other.connections():
-        if (c.get("kind"), c.get("profile"), c.get("user"), c.get("machine")) not in same:
+        mine = same.get((c.get("kind"), c.get("profile"), c.get("user"), c.get("machine")))
+        if mine:         # what both share, or the next update would leave out the other's runs
+            mine["share"] = list(dict.fromkeys([*(mine.get("share") or []), *(c.get("share") or [])]))
+        else:
             config.setdefault("connections", []).append(
                 {**c, "id": build._unique(f"{c['id']}-{p.name}" if c["id"] in ids else c["id"], ids)})
-    for key, value in theirs.items():
-        if key in OWN_KEYS:
-            continue
-        if key == "publish":
-            value = [p.files.get(str(v).strip("/").removeprefix("vault/"), v) for v in value or []]
-        if not config.get(key):
-            config[key] = value
-        elif isinstance(value, list) and isinstance(config[key], list):
-            config[key] += [v for v in value if v not in config[key]]
-        elif key == "projects" and isinstance(value, dict):
-            config[key] = {**value, **config[key]}
+    # Its other settings (theme, sidebar, tabs, graph ...) are how its own site looks: the host's stay
+    publish = [p.files.get(str(v).strip("/").removeprefix("vault/"), v) for v in theirs.get("publish") or []]
+    if publish:
+        mine = list(config.get("publish") or [])
+        config["publish"] = mine + [v for v in publish if v not in mine]
 
 
 def _lock(host: Brain, p: Plan) -> None:

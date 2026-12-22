@@ -427,9 +427,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("merge", help="join two brains, into one of them or into a new one",
                        description=merge.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("one", help="folder of the first brain")
-    p.add_argument("two", help="folder of the second brain")
-    p.add_argument("host", help="where they are merged: one of the two folders, a new brain's name or folder, "
+    p.add_argument("one", help="the first brain: its folder or git URL")
+    p.add_argument("two", help="the second brain: its folder or git URL")
+    p.add_argument("host", help="where they are merged: one of the two again, a new brain's name or folder, "
                    "or a recipe file (.yml)")
     p.add_argument("--new-nodes", action="store_true", help="make a node of every group of related pages from "
                    "both brains that no node holds, without asking")
@@ -438,7 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="new brain: a head node besides those of the two brains (repeatable)")
     p.add_argument("--site", help="new brain: address its site is published at (writes a GitLab Pages CI file)")
     p.add_argument("--group", help="new brain: GitLab account or group (default: `brain config group`)")
-    p.add_argument("--dir", type=Path, help="new brain: local folder (default: ./<name>)")
+    p.add_argument("--dir", type=Path, help="new brain, or a host given as a git URL: local folder (default: ./<name>)")
     p.add_argument("--no-push", action="store_true", help="new brain: make it here only; no GitLab repository")
     p.add_argument("--dry-run", action="store_true", help="show what would be merged")
     p.set_defaults(func=cmd_merge)
