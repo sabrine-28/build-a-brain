@@ -657,3 +657,58 @@ def test_turning_mirror_on_brings_in_what_was_kept(tmp_path):
     assert front(b, "brain/Setup.md")["nodes"] == ["work"]
     assert "New tool." not in read(b, "brain/Tool.md")                       # a node's page: the brain's own
     assert "up to date" in "\n".join(sources.update(project.load(b), "w-wiki").lines())
+
+
+# ------------------------------------------------------------------ pages deleted in the host
+
+
+@pytest.fixture
+def fork(tmp_path):
+    """A brain and a copy of it, both with an imported wiki."""
+    wiki = make_wiki(tmp_path / "w.wiki", {"Home.md": "Home.\n", "Setup.md": "Setup text.\n", "Use.md": "Use text.\n"})
+    a = make(tmp_path / "a", "A", {"work": "all"}, {
+        "brain/Own.md": page("Own", "Own words.", nodes=["work"]),
+        "brain/Links.md": page("Links", "See [own](brain/Own.md).", nodes=["work"])})
+    sources.add(project.load(a), str(wiki), node="work")
+    structure.refresh(project.load(a))
+    save(a)
+    shutil.copytree(a, tmp_path / "b")
+    return a, tmp_path / "b"
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_pages_deleted_in_the_host_stay_deleted(fork, committed):
+    a, b = fork
+    windows(b)
+    for n in ("Own", "Setup"):
+        (a / f"vault/brain/{n}.md").unlink()
+    if committed:
+        save(a)
+    out = "\n".join(merge.merge(str(a), str(b), str(a)))
+    assert not (a / "vault/brain/Own.md").exists() and not (a / "vault/brain/Setup.md").exists()
+    assert "2 pages were deleted in" in out and "brain/Own.md" in out and "brain/Setup.md" in out
+
+
+def test_a_deleted_page_that_was_changed_in_the_other_brain_comes(fork):
+    a, b = fork
+    for n in ("Own", "Setup"):
+        (a / f"vault/brain/{n}.md").unlink()
+        path = b / f"vault/brain/{n}.md"
+        path.write_text(path.read_text().replace("Own words.", "Better words.").replace("Setup text.", "Better text."))
+    save(a)
+    merge.merge(str(a), str(b), str(a))
+    assert "Better words." in read(a, "brain/Own.md") and "Better text." in read(a, "brain/Setup.md")
+
+
+def test_a_page_renamed_in_the_host_does_not_come_back(fork):
+    a, b = fork
+    (a / "vault/brain/Setup.md").rename(a / "vault/brain/Installing.md")       # an import, by its front matter
+    (a / "vault/brain/Own.md").rename(a / "vault/brain/Ours.md")
+    structure.refresh(project.load(a))                                         # follows the second
+    save(a)
+    (b / "vault/brain/New.md").write_text(page("New", "See [own](brain/Own.md) and [setup](brain/Setup.md).", nodes=["work"]))
+    out = "\n".join(merge.merge(str(a), str(b), str(a)))
+    assert "were deleted in" not in out
+    assert not (a / "vault/brain/Setup.md").exists() and not (a / "vault/brain/Own.md").exists()
+    assert "(brain/Ours.md)" in read(a, "brain/New.md") and "(brain/Installing.md)" in read(a, "brain/New.md")
+    assert check(project.load(a))[0] == []

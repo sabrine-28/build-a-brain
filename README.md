@@ -926,6 +926,7 @@ shared, run `brain sync` in both first.
 |---|---|
 | The same page | Kept once, in the nodes of both |
 | Different pages with one name | Both kept: the incoming one becomes `<name>-<its brain>`, and links to it follow |
+| A page deleted in the host, unchanged in the other | Stays deleted; listed |
 | A node with the same name | One node with the pages of both. If both node pages say something, the incoming text becomes a page in the node |
 | The same wiki or repository | One source, its pages kept once; a copy edited in the incoming brain is kept beside the host's |
 | AiiDA results of the same person | Joined, run by run, and the groups shared from both; results from two AiiDA profiles are kept as two files |

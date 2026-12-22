@@ -71,6 +71,7 @@ class Plan:
     sources: dict[str, str] = field(default_factory=dict)     # its source id -> id in the host
     untracked: set[str] = field(default_factory=set)          # edited copies of a page the host imports too
     results: dict[str, dict] = field(default_factory=dict)    # the host's results file -> it, joined
+    deleted: list[str] = field(default_factory=list)          # its pages the host deleted: they stay out
     left_out: int = 0                                         # files its git ignores
 
     @property
@@ -87,6 +88,11 @@ class Plan:
             out.append(f"  {len(self.clashes)} pages have the name of a different page; both are kept:")
             out += [f"    {o} -> {n}" for o, n, _ in self.clashes[:20]]
             out += [f"    ... {len(self.clashes) - 20} more"] if len(self.clashes) > 20 else []
+        if self.deleted:
+            out.append(f"  {len(self.deleted)} pages were deleted in the host and are unchanged in {self.other.title}: "
+                       "left out (copy one over to have it back):")
+            out += [f"    {f}" for f in self.deleted[:20]]
+            out += [f"    ... {len(self.deleted) - 20} more"] if len(self.deleted) > 20 else []
         if self.left_out:
             out.append(f"  {self.left_out} files that {self.other.title}'s git ignores were left out")
         return out
@@ -364,16 +370,24 @@ def plan(host: Brain, other: Brain, *, again: bool = True) -> Plan:
         if f not in texts and f != db_page or content_sha((other.vault / f).read_bytes()) not in (merged.get(f) or {}):
             return False
         to = merged[f][content_sha((other.vault / f).read_bytes())]
-        seen = set()
-        while to not in here and to in (host.lock.get("redirects") or {}) and to not in seen:
-            seen.add(to)
-            to = host.lock["redirects"][to]
+        to = _now(host, to, here) or to
         p.files[f] = to if to in here else lower.get(places[f].lower(), to)
         return True
 
+    was = _deleted(host)
+
     def put(f: str) -> None:
         want = places[f]
+        if want not in here and f in texts:
+            to = _now(host, want, here)
+            if to and flat._fingerprint(flat._read(host, to)) == flat._fingerprint(texts[f]):
+                p.files[f] = p.same[f] = to            # renamed here
+                return
         at = lower.get(want.lower())
+        if at is None and f in texts and was(want, texts[f]):
+            p.files[f] = want
+            p.deleted.append(want)
+            return
         if at is None and names.free(want):
             names.reserve(want)
             p.files[f] = p.copy[f] = want
@@ -433,6 +447,37 @@ def _plan_results(host, p, places, here, names) -> None:
             names.reserve(p.copy[x])
         if joined is not None and joined != mine:
             p.results[at] = joined
+
+
+def _now(host: Brain, path: str, here: set[str]) -> str | None:
+    """Where a page the host moved or renamed is now."""
+    redirects, seen = host.lock.get("redirects") or {}, set()
+    while path not in here and path in redirects and path not in seen:
+        seen.add(path)
+        path = redirects[path]
+    return path if path in here else None
+
+
+def _deleted(host: Brain):
+    """(path, text) -> whether the host had this very page and deleted it, by its git history."""
+    log = git(host.root, "log", "--no-renames", "--diff-filter=D", "--format=%x01%H", "--name-only", "-z", "--", "vault")
+    commits: dict[str, list[str]] = {}
+    commit = ""
+    for part in log.stdout.replace("\x01", "\0\x01").split("\0") if log.returncode == 0 else []:
+        part = part.strip("\n")
+        if part.startswith("\x01"):
+            commit = part[1:].strip()
+        elif part:
+            commits.setdefault(part, []).append(f"{commit}^")
+
+    def was(path: str, text: str) -> bool:
+        name = f"vault/{path}"
+        for at in ["HEAD", *commits.get(name, [])]:      # HEAD: deleted, not committed yet
+            old = git(host.root, "show", f"{at}:{name}")
+            if old.returncode == 0 and flat._fingerprint(plain(old.stdout)) == flat._fingerprint(text):
+                return True
+        return False
+    return was
 
 
 def _their_files(other: Brain, p: Plan) -> list[str]:
@@ -507,8 +552,20 @@ def _plan_sources(host, p, places, texts, put, beside, before) -> None:
             continue
         p.sources[s["id"]] = sid
         imported = {r.get("from"): f for f, r in _records(host, sid).items() if (host.vault / f).is_file()}
+        missing = {r.get("from"): f for f, r in _records(host, sid).items() if r.get("from") not in imported}
+        if missing:      # renamed by hand (`brain update` has not seen it yet), or deleted here
+            for at, text in flat._pages(host).items():
+                front = split_front_matter(text)[0]
+                if front.get("source") == sid and front.get("source_path") in missing:
+                    imported[front["source_path"]] = at
+                    missing.pop(front["source_path"])
         for f, record in _records(p.other, s["id"]).items():
             at = imported.get(record.get("from"))
+            if f in texts and f in places and f not in p.files and record.get("from") in missing \
+                    and unedited((p.other.vault / f).read_bytes(), record.get("sha", "")):
+                p.files[f] = missing[record["from"]]
+                p.deleted.append(p.files[f])
+                continue
             if f not in places or f in p.files or at is None or before(f):
                 continue
             if unedited((p.other.vault / f).read_bytes(), record.get("sha", "")) \
@@ -732,7 +789,7 @@ def _lock(host: Brain, p: Plan) -> None:
         if sid not in p.sources:
             continue
         mine = lock.setdefault("sources", {}).setdefault(p.sources[sid], {**state, "files": {}})
-        origins = {r.get("from") for f, r in mine["files"].items() if (host.vault / f).is_file()}
+        origins = {r.get("from") for r in mine["files"].values()}
         for f, record in (state.get("files") or {}).items():
             at, src = p.copy.get(f, p.files.get(f, f)), p.other.vault / f
             if f in p.untracked or f in p.as_page or at in tracked or record.get("from") in origins:
