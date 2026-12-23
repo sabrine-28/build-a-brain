@@ -509,6 +509,10 @@ pages, suggested nodes) are dashed; links (in the text or `link:`), reviewed con
 (`knowledge/relationships.json`) and confirmed nodes are solid. `graph: {links: false}`
 in `brain.yml` draws only reviewed connections and nodes.
 
+Click or hover a page in the graph to light up its way through its nodes to the main one,
+everything under it, and its `link:` lines. Its other connections stay in the background
+and are listed in the panel that opens.
+
 The sidebar and breadcrumbs follow nodes, whatever folders pages sit in under
 `vault/brain/`. To browse the folders instead (for example notes kept in the same folders
 as their files in `vault/raw/`), set `sidebar: directories` in `brain.yml`; the graph and the
