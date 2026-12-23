@@ -36,6 +36,7 @@ become nodes, the pages in them their members, and every link follows.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import posixpath
 import re
@@ -798,8 +799,9 @@ def ensure_pages(brain: Brain) -> list[str]:
         keep.write_text("", encoding="utf-8")
     out += old_sources_into_raw(brain)
     agents = brain.root / "AGENTS.md"
-    if agents.is_file() and agents.read_text(encoding="utf-8") == structure.AGENTS:
-        agents.write_text(AGENTS, encoding="utf-8", newline="\n")  # the stock one, for folders
+    if agents.is_file() and _sha16(agents.read_text(encoding="utf-8")) in OLD_AGENTS:
+        agents.write_text(AGENTS, encoding="utf-8", newline="\n")   # as brain wrote it: nobody's own words
+        out.append("AGENTS.md brought up to date")
     for rel, text in agent_files().items():
         path = brain.root / rel
         if not path.exists():
@@ -1472,6 +1474,19 @@ def site_data(brain: Brain) -> dict:
 # ------------------------------------------------------------------ AI assistant files
 
 
+def _sha16(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+# Earlier versions of AGENTS below and of structure.AGENTS (for folders). A brain that still
+# has one gets the new text at `brain update`; a file people changed is left alone. When you
+# change AGENTS, add the hash of the text it replaces.
+OLD_AGENTS = {
+    "c7fd86e347dee804", "a1e448dae370ee73", "79b5a6d75bb7b62b", "f367b692abb70e6b", "374182ea4cf38cd1",
+    "ad8e5e040ac291dd", "7a5036fb78bbd1e5", "83246a95ec555d1c", "4881cb6d089ca23f", "153c43dc4c50e7ea",
+    "b72c3fdc51082283", "252093d05ded8b90", "5acb29f8a4713b74", "8c1c4e10abeb98b6", "3d01682cd0f8710b",
+}
+
 AGENTS = """\
 # Instructions for AI assistants
 
@@ -1488,11 +1503,7 @@ apply to any AI assistant (Claude, Copilot, Codex, Gemini, ...). Pages are Markd
   description of what belongs in each (`vault/brain/<name>.md`). Any other page with
   `node: true` is a node below them, with `nodes: [<node>, ...]` saying what it sits under. People define the head
   nodes; nodes below them form as the brain grows.
-- `link: [<page>, ...]` connects a page or node to others with a line, without putting it
-  under them (`brain link <page> <page>`). `nodes` does the same between nodes
-  of the same rank: two head nodes, or two that name each other.
-- A page, or a smaller node, can name a node and one below it (`nodes: [Alpha, Alpha-tests]`): it is shown in the
-  deepest one only.
+- How pages nest and connect is under "Nesting and links" below.
 - A page in no node is normal. It appears in the brain with no edges until it connects.
 - `suggested_nodes:` is added by `brain update` from shared words. Move a suggestion into
   `nodes` to confirm it, or delete it to reject it (it is not suggested again).
@@ -1508,6 +1519,45 @@ apply to any AI assistant (Claude, Copilot, Codex, Gemini, ...). Pages are Markd
   Their `nodes` are kept when the page is refreshed from its source.
 - `brain.yml` can give imported pages nodes without you: a source's `node:` and `place:`
   rules (source folder -> node). Suggest a rule when you see a pattern.
+
+## Nesting and links
+
+Everything is set in a page's front matter. Names are file names without `.md`
+(`Alpha-tests.md` is `Alpha-tests`), never titles; capitals do not matter.
+
+| Front matter | What it does |
+|---|---|
+| `node: true` | this page is a node: others can go under it |
+| `nodes: [Alpha]` | this page, or node, goes under Alpha |
+| `link: [Beta]` | a line between this page and Beta: neither moves |
+
+To nest Projects > Alpha > Alpha tests > Test 3, each names the one directly above it:
+
+    Alpha.md         node: true    nodes: [projects]        (projects is a head node)
+    Alpha-tests.md   node: true    nodes: [Alpha]
+    Test-3.md                      nodes: [Alpha-tests]
+
+- **Only a node can hold pages.** A name in `nodes` that is an ordinary page, or no page, is
+  listed under "Unknown nodes" in `knowledge/tasks.md`. Add `node: true` to that page, or use `link`.
+- **Several names in one branch**: `nodes: [Alpha, Alpha-tests]` is allowed. The page is shown
+  under the deepest one only, in the sidebar, the page lists and the graph. Do not "clean up"
+  the other names: people keep them on purpose.
+- **Several names in separate branches**: `nodes: [Alpha, methods]` shows the page in both.
+- **Two nodes that name each other** are linked, not nested. If only one names the other, it
+  goes under it.
+- **A head node stays at the top**: names in its own `nodes` are drawn as links.
+- **No circles**: if A is under B, B under C and C under A, none has a place. `brain update`
+  says so; take one name out.
+- **`link` goes on one page only.** `brain update` lists the other under "Linked to" on both.
+  To remove it, delete the name from the page that has the `link`.
+- Use `nodes` for "belongs to" and `link` for "has to do with". When unsure, use `link`.
+
+In the graph, solid lines are nodes, `link`, links in the text and reviewed connections
+(`knowledge/relationships.json`). Dashed lines are suggestions from shared words that nobody
+has confirmed. A link in the text or a reviewed connection to a node further up the page's
+own branch gets no line of its own.
+
+After changing any of these, run `brain update`.
 
 ## Updating the brain
 

@@ -474,21 +474,71 @@ Variations:
 | You want | Front matter |
 |---|---|
 | A page in several nodes | `nodes: [Alpha, methods]` |
-| A page, or a smaller node, in a node and in one below it | `nodes: [Alpha, Alpha-tests]`: it is shown in Alpha-tests only, with one line in the graph (a link in the text or a reviewed connection to Alpha adds no second line; `link:` does), and counts for both |
 | A node under several nodes (e.g. Imaging, under methods and tools) | `node: true` and `nodes: [methods, tools]` |
-| Two pages or nodes connected, neither under the other | `link: [Beta]` in one of them, or `brain link Alpha Beta` |
 | A page in no node yet | leave `nodes:` out: it still shows in the brain, and `brain update` may add `suggested_nodes: [Alpha]` |
 | Confirm a suggestion | move it from `suggested_nodes:` to `nodes:` |
 | Reject a suggestion | delete it from `suggested_nodes:`: it is not suggested again |
 | Keep a page to yourself | `private: true` (see below) |
 
-**`nodes:` or `link:`?** `nodes:` puts a page, or a smaller node, under a node. `link:`
-only draws a line: nothing moves, and both pages list the other under **Linked to**. Names
-are file names without `.md`.
+### How nesting and links work
 
-Nodes of the same rank cannot sit under each other, so `nodes:` links them instead: two head
-nodes, or two nodes that name each other. If only one names the other, it goes under it. A page still using `part_of:` (what older versions
-used for a node's place) is changed to `nodes:` by `brain update`.
+Three settings at the top of a page do everything:
+
+| Setting | What it does |
+|---|---|
+| `node: true` | This page is a node: other pages can go under it |
+| `nodes: [Alpha]` | This page, or node, goes under Alpha |
+| `link: [Beta]` | Draws a line between this page and Beta. Neither moves |
+
+Names are file names without `.md`, not titles: `Alpha-tests.md` is `Alpha-tests`. Capitals
+do not matter.
+
+**Nesting.** Each page names the one directly above it. For this:
+
+```
+Projects                  a head node, in brain.yml
+└── Alpha
+    └── Alpha tests
+        └── Test 3
+```
+
+| File | Its front matter |
+|---|---|
+| `Alpha.md` | `node: true` and `nodes: [projects]` |
+| `Alpha-tests.md` | `node: true` and `nodes: [Alpha]` |
+| `Test-3.md` | `nodes: [Alpha-tests]` |
+
+`Test-3.md` holds nothing, so it needs no `node: true`.
+
+**What happens when…**
+
+| You write | Result |
+|---|---|
+| `nodes: [Alpha, Alpha-tests]`, where one is under the other | Shown under the deepest one only (Alpha tests), with one line in the graph. The page still counts as part of Alpha |
+| `nodes: [Alpha, methods]`, in separate branches | Shown in both |
+| Two nodes that name each other in `nodes:` | Linked, not nested |
+| A node that names another, which does not name it back | It goes under it |
+| `nodes:` on a head node | Head nodes stay at the top, so it is drawn as a link |
+| `nodes:` with a page that is not a node | Nothing nests: it is listed under "Unknown nodes" in `knowledge/tasks.md`. Add `node: true` to that page, or use `link:` |
+| Nodes under each other in a circle | None gets a place, and `brain update` tells you which |
+| `node: true` without `nodes:` (not a head node) | A node on its own, under no head node, until you give it `nodes:` |
+
+**Links.** Write `link:` on one of the two pages only, or run `brain link Alpha Beta`.
+`brain update` lists each on the other under **Linked to**. To remove a link, delete the name
+from the page that has it.
+
+**Which one?** `nodes:` for "belongs to", `link:` for "has to do with".
+
+**Lines in the graph:**
+
+| Line | Comes from |
+|---|---|
+| Solid | `nodes:`, `link:`, a link in a page's text, or a reviewed connection |
+| Dashed | A suggestion from shared words. Nobody has confirmed it |
+| None | A link in the text, or a reviewed connection, to a node further up the page's own branch: the nesting shows it already. `link:` always draws a line |
+
+Run `brain update` after changing any of these. A page that still uses `part_of:` (what older
+versions used for a node's place) is changed to `nodes:`.
 
 **Pages in no node are normal.** They appear in the brain, with no lines, until they
 connect to something. `brain update`:
@@ -1139,6 +1189,9 @@ assistant that reads `AGENTS.md` to update the brain (it runs `brain update`, wo
 through the tasks with `brain move`, and runs `brain update` again), or do them by hand.
 Adding a head node later (`brain build --configure --head-node ...`) lists it as a task,
 with the pages that may belong there.
+
+`brain update` brings `AGENTS.md` up to date when `brain` has a newer version of it, unless
+someone changed the file. To take the newest one anyway, delete it and run `brain update`.
 
 Sections between `<!-- brain:... start -->` and `<!-- brain:... end -->` (and `knowledge-connections`
 sections written by a brain's own script) are generated: they never make an imported page count as
