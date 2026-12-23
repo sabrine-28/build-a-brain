@@ -13,6 +13,7 @@ uses it.
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 from collections import Counter
@@ -39,12 +40,13 @@ RELATED_MIN = 0.12   # below this, two pages are not shown as related
 RELATED_MAX = 5      # at most this many related pages per page
 
 
-def words(text: str) -> list[str]:
+@functools.lru_cache(maxsize=4096)
+def words(text: str) -> tuple[str, ...]:
     _front, body = split_front_matter(text)
     body = GENERATED_RE.sub(" ", body)
     body = CODE_RE.sub(" ", body)
     body = LINK_RE.sub(" ", body)
-    return [w for w in WORD_RE.findall(body.lower()) if len(w) > 2 and w not in STOP]
+    return tuple(w for w in WORD_RE.findall(body.lower()) if len(w) > 2 and w not in STOP)
 
 
 @dataclass

@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from brain.links import find_targets, is_external, split_anchor
-from brain.pages import content_sha, split_front_matter, unedited
+from brain.pages import content_sha, read_page, split_front_matter, unedited
 from brain.project import Brain, BrainError
 
 INBOX = "inbox"
@@ -530,7 +530,7 @@ def adopt_moved(brain: Brain, sid: str, files: dict[str, dict]) -> list[str]:
         rel = page.relative_to(brain.vault).as_posix()
         if rel in tracked or any(part.startswith(".") for part in page.relative_to(brain.vault).parts):
             continue
-        front, _ = split_front_matter(page.read_text(encoding="utf-8", errors="replace"))
+        front, _ = split_front_matter(read_page(page))
         if front.get("source") == sid and front.get("source_path") in missing:
             old = missing.pop(front["source_path"])
             files[rel] = files.pop(old)

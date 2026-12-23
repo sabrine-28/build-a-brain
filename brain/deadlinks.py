@@ -118,15 +118,22 @@ def _in_repository(source: dict, path: str) -> str:
 def link_repository_files(brain: Brain) -> list[str]:
     from brain.sources import repo_url
     files, records = moves._files(brain), moves._records_by_path(brain)
-    repos = {s["id"]: (s, _repository(brain, s)) for s in brain.sources()}
+    known = {s["id"]: s for s in brain.sources()}
+    repos: dict = {}            # asked of git only for a source with such a link
     fixed = pages = 0
     for page, text in _pages(brain):
-        source, repo = repos.get(records[page][0], (None, None)) if page in records else (None, None)
-        origin = records[page][1].get("from", "") if repo else ""
-        if not repo or origin.startswith("("):
+        source = known.get(records[page][0]) if page in records else None
+        origin = records[page][1].get("from", "") if source else ""
+        dead = _dead(text, page, files) if source and not origin.startswith("(") else []
+        if not dead:
+            continue
+        if source["id"] not in repos:
+            repos[source["id"]] = _repository(brain, source)
+        repo = repos[source["id"]]
+        if not repo:
             continue
         new, count = text, 0
-        for t in reversed(_dead(text, page, files)):
+        for t in reversed(dead):
             path, anchor = split_anchor(t.dest)
             at = _in_repository(source, posixpath.join(posixpath.dirname(origin), unquote(path).strip()))
             kind = "" if at.startswith("..") else git(repo[0], "cat-file", "-t", f"{repo[1]}:{at}").stdout.strip()

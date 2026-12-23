@@ -69,12 +69,12 @@ def _update(args) -> int:
     for sid in ids:
         try:
             if brain.source(sid):
-                if got.get(sid):
+                if isinstance(got.get(sid), BrainError):
                     raise got[sid]
                 with timing.step("reading the sources"):
-                    before = {rel for _s, rel, _r in upstream.gone_pages(project.load(args.root), sid)}
+                    before = {rel for _s, rel, _r in upstream.gone_pages(brain, sid)}
                     report = sources.update(brain, sid, new_only=args.new_only, dry_run=args.dry_run,
-                                            downloaded=sid in got)
+                                            downloaded=got.get(sid))
                 print("\n".join(report.lines()) + (" (dry run)" if args.dry_run else ""))
                 newly_gone += [rel for rel in report.gone_upstream
                                if rel not in before and rel not in report.removed]
