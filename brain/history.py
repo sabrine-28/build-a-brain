@@ -13,8 +13,10 @@ import json
 import os
 from pathlib import Path
 import stat
+import time
 import uuid
 
+from brain import timing
 from brain.project import Brain, BrainError, git
 
 
@@ -111,14 +113,45 @@ def snapshot(brain):
     if brain.vault.exists():
         names.update(p.relative_to(brain.root).as_posix() for p in brain.vault.rglob("*")
                      if p.is_file() or p.is_symlink())
-    files = {}
+    files, known, seen, folders = {}, _known(brain), {}, set()
+    have = {p.name for p in (_directory(brain) / "objects").glob("*")}
+    now = time.time_ns()
     for name in sorted(names):
-        p = _path(brain, name)
-        if p.is_file():
-            files[name] = {"blob": _blob(brain, p.read_bytes()), "mode": stat.S_IMODE(p.stat().st_mode)}
-        elif p.exists():
+        folder = name.rpartition("/")[0]
+        p = brain.root / name
+        if folder not in folders or p.is_symlink():
+            p = _path(brain, name)
+            folders.add(folder)
+        try:
+            st = p.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if not stat.S_ISREG(st.st_mode):
             raise BrainError(f"Cannot checkpoint non-file: {name}")
+        mark = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+        old = known.get(name)
+        if old and old[:4] == mark and old[4] in have:
+            digest = old[4]          # not touched since its copy was made
+        else:
+            digest = _blob(brain, p.read_bytes())
+        # a file written this moment could change again without its time changing
+        if now - st.st_mtime_ns > 3_000_000_000:
+            seen[name] = [*mark, digest]
+        files[name] = {"blob": digest, "mode": stat.S_IMODE(st.st_mode)}
+    if seen != known:
+        _atomic(_directory(brain) / KNOWN, json.dumps(seen).encode("utf8"))
     return {"files": files, "git": gitstate}
+
+
+KNOWN = "files.known"      # name -> size, times, file number, and the copy made of it
+
+
+def _known(brain):
+    try:
+        data = json.loads((_directory(brain) / KNOWN).read_text(encoding="utf8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 @contextmanager
@@ -152,8 +185,9 @@ def run(brain, action, callback):
     if action != "sync" and git(brain.root, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
         raise BrainError("a `brain sync` is not finished: run `brain sync` first (it says what is left), "
                          "or `brain undo` to take it back")
-    with _lock(brain):
-        record = _record(brain, action)
+    with timing.command(), _lock(brain):
+        with timing.step("safety copy"):
+            record = _record(brain, action)
         try:
             result = callback(record)
             record["status"] = "failed" if isinstance(result, int) and result != 0 else "completed"
@@ -162,8 +196,9 @@ def run(brain, action, callback):
             record["status"] = "failed"
             raise
         finally:
-            record["after"] = snapshot(brain)
-            _save(brain, record)
+            with timing.step("safety copy"):
+                record["after"] = snapshot(brain)
+                _save(brain, record)
 
 
 def records(brain):

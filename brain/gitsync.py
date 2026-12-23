@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from brain import lockmerge, project
+from brain import lockmerge, project, timing
 from brain.lockmerge import MARKER
 from brain.project import LOCK, Brain, BrainError, git
 
@@ -65,10 +65,13 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bo
             on_commit(git(root, "rev-parse", "HEAD", check=True).stdout.strip())
         out.append(f"committed {len([c for c in changed if c])} changed files")
 
-    has_upstream = git(root, "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0
-    if has_upstream:
-        before = git(root, "rev-parse", "HEAD").stdout.strip()
+    # Each question to the server can take many seconds: ask as few as possible.
+    before = git(root, "rev-parse", "HEAD").stdout.strip()
+    with timing.step("getting changes"):
         pull = git(root, "pull", "--no-rebase", "--no-edit", "origin", branch)
+        has_upstream = pull.returncode == 0 or merging(root) or \
+            git(root, "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0
+    if has_upstream:
         if pull.returncode != 0:
             if not _conflicted(brain):
                 raise BrainError(f"git pull failed:\n{(pull.stderr or pull.stdout).strip()}")
@@ -83,7 +86,10 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bo
         if before != after:
             got = git(root, "diff", "--name-only", before, after).stdout.split()
             out.append(f"got {len(got)} changed files from others")
-    push = git(root, "push", "--quiet", "-u", "origin", f"HEAD:{branch}")
+        if git(root, "rev-parse", "HEAD").stdout == git(root, "rev-parse", "FETCH_HEAD").stdout:
+            return out + ["nothing to share; already up to date"]
+    with timing.step("sending changes"):
+        push = git(root, "push", "--quiet", "-u", "origin", f"HEAD:{branch}")
     if push.returncode != 0:
         raise BrainError(f"git push failed (run `brain sync` again if someone pushed meanwhile):\n"
                          f"{(push.stderr or push.stdout).strip()}")
