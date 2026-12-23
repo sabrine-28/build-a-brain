@@ -159,3 +159,16 @@ def test_an_imported_page_renamed_and_edited_keeps_its_links(tool, capsys, alrea
     assert [r["source"] for r in json.loads((root / "knowledge/relationships.json").read_text())] \
         == ["brain/exporting.md", "brain/Own.md"]
     assert not [p for p in problems(root) if "export" in p]
+
+
+def test_many_dead_links_do_not_mean_many_git_calls(tool, monkeypatch):
+    from brain import deadlinks
+    root, _ = tool
+    (root / "vault/brain/Old.md").unlink()
+    path = root / "vault/brain/Own.md"
+    path.write_text(path.read_text() + "\n".join(f"[{i}](brain/Never{i}.md)" for i in range(50)))
+    save(root)
+    calls, real = [], deadlinks.git
+    monkeypatch.setattr(deadlinks, "git", lambda *a, **k: calls.append(a) or real(*a, **k))
+    assert list(deadlinks.deleted(project.load(root))) == ["brain/Old.md"]
+    assert len(calls) < 8

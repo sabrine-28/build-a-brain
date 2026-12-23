@@ -13,9 +13,11 @@ A link that never led anywhere is left for `brain check` to report.
 
 from __future__ import annotations
 
+import functools
 import json
 import posixpath
 import re
+from pathlib import Path
 from urllib.parse import quote, unquote
 
 from brain import moves
@@ -121,20 +123,47 @@ def link_repository_files(brain: Brain) -> list[str]:
 # ------------------------------------------------------------------ removed pages
 
 
-def _last_version(brain: Brain, page: str) -> str | None:
+@functools.lru_cache(maxsize=4)
+def _history(root: Path, head: str) -> tuple[frozenset, dict[str, str]]:
+    """The pages in the last commit, and page -> the last commit that deleted it. Read in one
+    go: starting git once per link takes minutes on Windows."""
+    now = git(root, "ls-tree", "-r", "-z", "--name-only", head, "--", "vault").stdout.split("\0")
+    log = git(root, "log", "--full-history", "-m", "--no-renames", "--diff-filter=D", "--format=%x01%H",
+              "--name-only", "-z", head, "--", "vault").stdout
+    deleted: dict[str, str] = {}
+    commit = ""
+    for part in log.replace("\x01", "\0\x01").split("\0"):
+        part = part.strip("\n")
+        if part.startswith("\x01"):
+            commit = part[1:].strip()
+        elif part.endswith(".md"):
+            deleted.setdefault(part, commit)
+    return frozenset(now), deleted
+
+
+@functools.lru_cache(maxsize=1024)
+def _show(root: Path, commit: str, name: str) -> str | None:
+    shown = git(root, "show", f"{commit}:{name}")
+    return shown.stdout if shown.returncode == 0 else None
+
+
+def _last_version(brain: Brain, page: str, head: str) -> str | None:
     """The text of a page that is gone, as git last had it."""
     name = f"vault/{page}"
-    shown = git(brain.root, "show", f"HEAD:{name}")
-    if shown.returncode == 0:
-        return shown.stdout
-    log = git(brain.root, "log", "-1", "--full-history", "-m", "--diff-filter=D", "--format=%H", "--",
-              f":(top,literal){name}")
-    commit = log.stdout.split("\n")[0].strip()
-    for parent in ("^1", "^2") if commit else ():
-        shown = git(brain.root, "show", f"{commit}{parent}:{name}")
-        if shown.returncode == 0:
-            return shown.stdout
-    return None
+    if not head:
+        return None
+    now, deleted = _history(brain.root, head)
+    if name in now:
+        return _show(brain.root, head, name)
+    if name not in deleted:
+        return None
+    first = _show(brain.root, f"{deleted[name]}^1", name)
+    return first if first is not None else _show(brain.root, f"{deleted[name]}^2", name)
+
+
+def _head(brain: Brain) -> str:
+    done = git(brain.root, "rev-parse", "-q", "--verify", "HEAD")
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def _places(t: Target, page: str) -> list[str]:
@@ -156,7 +185,8 @@ def _removed(brain: Brain) -> dict[str, tuple[str, list[str]]]:
             for path in _places(t, page):
                 if page not in linked.setdefault(path, []):
                     linked[path].append(page)
-    texts = {p: _last_version(brain, p) for p in linked}
+    head = _head(brain) if linked else ""
+    texts = {p: _last_version(brain, p, head) for p in linked}
     return {p: (texts[p], by) for p, by in sorted(linked.items()) if texts[p] is not None}
 
 
