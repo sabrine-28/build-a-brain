@@ -189,20 +189,22 @@ def nodes_of(brain: Brain, fronts: dict[str, dict], titles: dict[str, str]) -> d
                                "description": str(front.get("description") or ""),
                                "part_of": [p for p in as_list(front.get("part_of") or front.get("nodes")) if p != stem(path)],
                                "head": False}
-    # Nodes of the same rank are linked, not put under each other: two that sit under the same
-    # node, or that name each other.
+    # Two nodes that name each other are of the same rank: linked, not put under each other. A
+    # node that names a node and one below it sits under the nearest, as a page does (`deepest`).
     named = {n: [p for p in i["part_of"] if p in out] for n, i in out.items()}
     for n, info in out.items():
-        info["beside"] = [p for p in named[n] if not out[p]["head"]
-                          and (n in named[p] or set(named[p]) & (set(named[n]) - {p}))]
+        info["beside"] = [p for p in named[n] if not out[p]["head"] and n in named[p]]
         info["part_of"] = [p for p in info["part_of"] if p not in info["beside"]]
+    nearest = {n: deepest(info["part_of"], out) for n, info in out.items()}
+    for n, info in out.items():
+        info["part_of"] = nearest[n]
     return out
 
 
 def links_of(fronts: dict[str, dict], nodes: dict[str, dict]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """(page -> the pages it is linked to, name -> the pages using it that no page has): what
     `link:` names, a page or node by its file name, and what `nodes` names on a node of the
-    same rank: another head node, or one under the same node (`nodes_of`). A shared page never names a private note."""
+    same rank: another head node, or one that names it back (`nodes_of`). A shared page never names a private note."""
     named: dict[str, list[str]] = defaultdict(list)
     for p in sorted(fronts):
         named[stem(p).lower()].append(p)
@@ -1488,8 +1490,8 @@ apply to any AI assistant (Claude, Copilot, Codex, Gemini, ...). Pages are Markd
   nodes; nodes below them form as the brain grows.
 - `link: [<page>, ...]` connects a page or node to others with a line, without putting it
   under them (`brain link <page> <page>`). `nodes` does the same between nodes
-  of the same rank: two head nodes, or two under the same node.
-- A page can name a node and one below it (`nodes: [Alpha, Alpha-tests]`): it is shown in the
+  of the same rank: two head nodes, or two that name each other.
+- A page, or a smaller node, can name a node and one below it (`nodes: [Alpha, Alpha-tests]`): it is shown in the
   deepest one only.
 - A page in no node is normal. It appears in the brain with no edges until it connects.
 - `suggested_nodes:` is added by `brain update` from shared words. Move a suggestion into
