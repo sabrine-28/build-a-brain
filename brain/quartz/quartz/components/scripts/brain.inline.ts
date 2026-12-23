@@ -37,7 +37,15 @@ type Node = SimulationNodeDatum & {
 
 // What a line stands for (flat brain): a link written in a page, a reviewed connection,
 // a page's place in a node, or a suggestion (related pages, suggested nodes): drawn dashed.
-type Link = { source: Node; target: Node; same: boolean; suggested?: boolean }
+// `up`: the end that is the other's node; `asked`: a `link:`.
+type Link = {
+  source: Node
+  target: Node
+  same: boolean
+  suggested?: boolean
+  up?: Node
+  asked?: boolean
+}
 
 type BrainCfg = {
   labels: Record<string, string>
@@ -187,22 +195,17 @@ function buildFlatGraph(index: Record<string, ContentDetails>, cfg: BrainCfg) {
     always = false,
   ) {
     if (!a || !b || a === b) return
-    if (!always && far(a, b)) {
-      if (directed && !a.out.includes(b)) {
-        a.out.push(b)
-        b.inc.push(a)
-      }
-      return
+    // listed in the details, whether or not it gets a line of its own
+    if (directed && !a.out.includes(b)) {
+      a.out.push(b)
+      b.inc.push(a)
     }
+    if (!always && far(a, b)) return
     const key = a.id < b.id ? a.id + "|" + b.id : b.id + "|" + a.id
     const had = seen.get(key)
     if (had) {
       if (!suggested) had.suggested = false // a confirmed line wins over a suggestion
       return
-    }
-    if (directed) {
-      a.out.push(b)
-      b.inc.push(a)
     }
     const l: Link = { source: a, target: b, same: a.cluster === b.cluster, suggested }
     seen.set(key, l)
@@ -210,15 +213,26 @@ function buildFlatGraph(index: Record<string, ContentDetails>, cfg: BrainCfg) {
     a.nb.push(b)
     b.nb.push(a)
   }
+  const between = (a: Node, b?: Node) =>
+    b && seen.get(a.id < b.id ? a.id + "|" + b.id : b.id + "|" + a.id)
+  function under(n: Node, node?: Node) {
+    connect(n, node, false, false)
+    const l = between(n, node)
+    if (l) l.up = node
+  }
   const showLinks = cfg.graph?.links !== false
   for (const n of nodes) {
     const b = infoOf.get(n.id)
     if (!b) continue
-    for (const r of b.relations)
-      connect(n, byId.get(norm(r.target)), false, true, r.type === "linked")
+    for (const r of b.relations) {
+      const other = byId.get(norm(r.target))
+      connect(n, other, false, true, r.type === "linked")
+      const l = between(n, other)
+      if (l && r.type === "linked") l.asked = true
+    }
     if (showLinks) for (const t of b.links) connect(n, byId.get(norm(t)), false)
-    for (const m of b.nodes) connect(n, byId.get(nodeSlug.get(m) ?? ""), false, false)
-    for (const p of b.partOf) connect(n, byId.get(nodeSlug.get(p) ?? ""), false, false)
+    for (const m of b.nodes) under(n, byId.get(nodeSlug.get(m) ?? ""))
+    for (const p of b.partOf) under(n, byId.get(nodeSlug.get(p) ?? ""))
     for (const m of b.suggested) connect(n, byId.get(nodeSlug.get(m) ?? ""), true, false)
     for (const t of b.related) connect(n, byId.get(norm(t)), true, false)
   }
@@ -534,14 +548,59 @@ async function setupBrain(root: HTMLElement) {
     y: (sy - view.y) / view.k,
   })
 
+  // The lines lit for one page: its way up through its nodes to the main one, everything
+  // under it at every level, and its `link:` lines. Its other connections and the suggestions stay in the
+  // background, and are listed in its details. Without nodes: every line but suggestions.
+  const nested = links.some((l) => l.up)
+  function trackOf(n: Node): Set<Link> {
+    const track = new Set<Link>()
+    const todo = [n]
+    const been = new Set<Node>(todo)
+    while (todo.length) {
+      const at = todo.pop()!
+      for (const l of links) {
+        if (l.source !== at && l.target !== at) continue
+        const climbs = !!l.up && l.up !== at
+        if (climbs || (at === n && (l.up || l.asked || (!nested && !l.suggested)))) track.add(l)
+        if (climbs && !been.has(l.up!)) {
+          been.add(l.up!)
+          todo.push(l.up!)
+        }
+      }
+    }
+    const below = [n]
+    const seenBelow = new Set<Node>(below)
+    while (below.length) {
+      const at = below.pop()!
+      for (const l of links) {
+        if (l.up !== at) continue
+        track.add(l)
+        const child = l.source === at ? l.target : l.source
+        if (!seenBelow.has(child)) {
+          seenBelow.add(child)
+          below.push(child)
+        }
+      }
+    }
+    return track
+  }
+
   // What is lit: a selection, then search hits, then a folder, then the hovered page.
-  function focusSet(): Set<Node> | null {
-    if (selected) return new Set([selected, ...selected.nb])
-    if (hits.size) return hits
-    if (clusterFocus) return new Set(nodes.filter((n) => n.cluster === clusterFocus))
-    const h = dragging ?? hovered
-    if (h) return new Set([h, ...h.nb])
-    return null
+  function focus(): { nodes: Set<Node>; links: Set<Link> } | null {
+    const centre = selected ?? (hits.size || clusterFocus ? null : (dragging ?? hovered))
+    if (centre) {
+      const track = trackOf(centre)
+      return {
+        nodes: new Set([centre, ...[...track].flatMap((l) => [l.source, l.target])]),
+        links: track,
+      }
+    }
+    if (!hits.size && !clusterFocus) return null
+    const on = hits.size ? hits : new Set(nodes.filter((n) => n.cluster === clusterFocus))
+    return {
+      nodes: on,
+      links: new Set(links.filter((l) => !l.suggested && on.has(l.source) && on.has(l.target))),
+    }
   }
 
   // ---------- live simulation ----------
@@ -621,7 +680,8 @@ async function setupBrain(root: HTMLElement) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, W, H)
     const z = view.k / k0
-    const lit = focusSet()
+    const focused = focus()
+    const lit = focused?.nodes
     const isLit = (n: Node) => !lit || lit.has(n)
 
     ctx.save()
@@ -648,19 +708,13 @@ async function setupBrain(root: HTMLElement) {
     ctx.stroke()
     ctx.setLineDash([])
     ctx.globalAlpha = 1
-    if (lit) {
-      const centre = selected ?? (hits.size || clusterFocus ? null : (dragging ?? hovered))
+    if (focused) {
       ctx.lineWidth = 1.6 / view.k
       ctx.strokeStyle = T.edgeOn
       ctx.beginPath()
-      for (const l of links) {
-        const on = centre
-          ? l.source === centre || l.target === centre
-          : lit.has(l.source) && lit.has(l.target)
-        if (on) {
-          ctx.moveTo(l.source.x, l.source.y)
-          ctx.lineTo(l.target.x, l.target.y)
-        }
+      for (const l of focused.links) {
+        ctx.moveTo(l.source.x, l.source.y)
+        ctx.lineTo(l.target.x, l.target.y)
       }
       ctx.stroke()
     }
