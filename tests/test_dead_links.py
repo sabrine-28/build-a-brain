@@ -172,3 +172,82 @@ def test_many_dead_links_do_not_mean_many_git_calls(tool, monkeypatch):
     monkeypatch.setattr(deadlinks, "git", lambda *a, **k: calls.append(a) or real(*a, **k))
     assert list(deadlinks.deleted(project.load(root))) == ["brain/Old.md"]
     assert len(calls) < 8
+
+
+# ------------------------------------------------------------------ capitals in names
+
+
+@pytest.fixture
+def capitals(tmp_path):
+    """A head node whose page has capitals in its file name, as an imported page does."""
+    root = make(tmp_path / "c", "C", {"theory": "t", "Magnetic-Reader": "how it reads"}, {
+        "brain/Magnetic-Reader.md": page("Magnetic Reader", "The reader detects data.", node=True, nodes=["theory"]),
+        "brain/In.md": page("In", "in it, see [r](brain/magnetic-reader.md#top)", nodes=["Magnetic-Reader"]),
+        "brain/Low.md": page("Low", "in it too", nodes=["magnetic-reader"]),
+        "brain/Sub.md": page("Sub", "below", node=True, part_of=["magnetic-reader"])})
+    git(root, "config", "core.ignorecase", "true")
+    return root
+
+
+def names(root):
+    return sorted(p.name for p in (root / "vault/brain").iterdir())
+
+
+def test_a_head_node_uses_its_pages_own_capitals(capitals):
+    from brain import flat
+    root = capitals
+    for _ in range(2):
+        structure.refresh(project.load(root))
+        assert "Magnetic-Reader.md" in names(root) and "magnetic-reader.md" not in names(root)
+        for rel in ("brain/index.md", "contents/index.md", "brain/In.md"):
+            assert "brain/Magnetic-Reader.md" in read(root, rel) and "magnetic-reader.md" not in read(root, rel)
+        assert "nodes: [Magnetic-Reader]" in read(root, "brain/Low.md")
+        assert "part_of: [Magnetic-Reader]" in read(root, "brain/Sub.md")
+        own = read(root, "brain/Magnetic-Reader.md")
+        assert "The reader detects data." in own and all(f"brain/{n}.md" in own for n in ("In", "Low", "Sub"))
+        data = flat.site_data(project.load(root))
+        assert data["heads"] == ["theory", "Magnetic-Reader"] and problems(root) == []
+
+
+def test_rules_and_an_earlier_lowercase_node(capitals, tmp_path):
+    root = capitals
+    brain = project.load(root)
+    brain.config["sources"] = [{"id": "s", "url": str(tmp_path / "none"), "folder": "s", "node": "magnetic-reader",
+                                "place": {"A": "theory/x", "B/": "magnetic-reader/deep"}}]
+    brain.lock["nodes"] = ["Magnetic-Reader", "Sub", "magnetic-reader", "theory"]
+    brain.save_config()
+    brain.save_lock()
+    out = "\n".join(structure.refresh(project.load(root)))
+    source = project.load(root).sources()[0]
+    assert source["node"] == "Magnetic-Reader" and source["place"]["B/"] == "Magnetic-Reader/deep"
+    assert "deleted" not in out and "part_of: [Magnetic-Reader]" in read(root, "brain/deep.md")
+
+
+def test_renaming_a_head_nodes_page_with_capitals(capitals):
+    root = capitals
+    structure.refresh(project.load(root))
+    (root / "vault/brain/Magnetic-Reader.md").rename(root / "vault/brain/HDD-Reader.md")
+    structure.refresh(project.load(root))
+    assert [n["name"] for n in structure.head_nodes(project.load(root))] == ["theory", "HDD-Reader"]
+    assert "nodes: [HDD-Reader]" in read(root, "brain/In.md") and problems(root) == []
+
+
+def test_sync_shares_a_name_as_it_is_on_disk(capitals, tmp_path):
+    from brain import gitsync
+    root = capitals
+    structure.refresh(project.load(root))
+    save(root)
+    git(root, "branch", "-M", "main")
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", "r.git")
+    git(root, "remote", "add", "origin", str(tmp_path / "r.git"))
+    path = root / "vault/brain/Magnetic-Reader.md"
+    git(root, "rm", "-q", "--cached", "vault/brain/Magnetic-Reader.md")     # git has it in lower case, as after an
+    path.rename(path.with_name("x.md"))                                       # earlier rename git on Windows ignored
+    path.with_name("x.md").rename(path.with_name("magnetic-reader.md"))
+    save(root)
+    path.with_name("magnetic-reader.md").rename(path.with_name("x.md"))
+    path.with_name("x.md").rename(path)
+    assert "vault/brain/magnetic-reader.md" in git(root, "ls-files").split("\n")
+    gitsync.sync(project.load(root))
+    shared = git(root, "ls-tree", "-r", "--name-only", "origin/main").split("\n")
+    assert "vault/brain/Magnetic-Reader.md" in shared and "vault/brain/magnetic-reader.md" not in shared

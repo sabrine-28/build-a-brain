@@ -4,6 +4,8 @@
   tool's docs): to the file on the repository's website, or plain text if it has none.
 - To an imported page that was renamed and edited here: to the page as it is named now,
   known by the source page both came from.
+- To a page whose name has other capitals: to the page. Windows and macOS open it anyway,
+  the site does not.
 - To a page a source with `mirror: true` deleted: plain text. Its reviewed connections go.
 - To a page people deleted: only listed (`deleted`), and made plain text when they say so
   (`unlink`), since the page may have been renamed instead.
@@ -71,6 +73,29 @@ def _save(brain: Brain, records: dict, page: str, text: str) -> None:
         record = records[page][1]
         record.setdefault("src", record["sha"])
         record["sha"] = content_sha(path.read_bytes())
+
+
+def match_case(brain: Brain) -> list[str]:
+    files, records = moves._files(brain), moves._records_by_path(brain)
+    lower: dict[str, list[str]] = {}
+    for f in files:
+        lower.setdefault(f.lower(), []).append(f)
+    fixed = 0
+    for page, text in _pages(brain):
+        new = text
+        for t in reversed(_dead(text, page, files)):
+            path, anchor = split_anchor(t.dest)
+            named = [path.lstrip("/"), path.lstrip("/") + ".md", posixpath.join(posixpath.dirname(page), path)]
+            found = next((lower[k][0] for k in (posixpath.normpath(unquote(n).strip()).lower() for n in named)
+                          if len(lower.get(k, [])) == 1), None)
+            if found:
+                new = moves._apply(new, [(t, found + anchor)])
+                fixed += 1
+        if new != text:
+            _save(brain, records, page, new)
+    if fixed:
+        brain.save_lock()
+    return [f"{fixed} links with other capitals than their page: corrected"] if fixed else []
 
 
 # ------------------------------------------------------------------ files of a repository

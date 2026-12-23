@@ -377,8 +377,9 @@ def _rename_nodes(brain: Brain, renamed: dict[str, str]) -> list[str]:
     heads = []
     for item in brain.config.get("head_nodes") or []:
         n = structure.parse_node(item)
-        if n["name"] in renamed:
-            n["name"] = renamed[n["name"]]
+        name = next((o for o in renamed if o.lower() == n["name"]), None)
+        if name:
+            n["name"] = renamed[name]
             heads.append(n)
         else:
             heads.append(item)

@@ -741,6 +741,46 @@ def apply_rules(brain: Brain) -> list[str]:
     return [f"{changed} pages given nodes by brain.yml (`place`, `node`)"] if changed else []
 
 
+def match_case(brain: Brain) -> list[str]:
+    """Node names written with other capitals than the node's page (`hdd-reader` for
+    HDD-Reader.md), in pages' front matter and the sources' rules, are written as the page's."""
+    texts = _pages(brain)
+    fronts = {p: split_front_matter(t)[0] for p, t in texts.items()}
+    nodes = nodes_of(brain, fronts, {p: _title(p, t) for p, t in texts.items()})
+    lower: dict[str, list[str]] = defaultdict(list)
+    for n in nodes:
+        lower[n.lower()].append(n)
+
+    def right(name: str) -> str:
+        same = lower.get(name.lower(), [])
+        return same[0] if name not in nodes and len(same) == 1 else name
+
+    def rights(names) -> list[str]:
+        return list(dict.fromkeys(right(n) for n in as_list(names)))
+    changed = 0
+    for p, front in fronts.items():
+        keys = {k: rights(front[k]) for k in ("nodes", "suggested_nodes", "part_of")
+                if k in front and rights(front[k]) != as_list(front[k])}
+        if keys:
+            (brain.vault / p).write_text(set_front(texts[p], **keys), encoding="utf-8", newline="\n")
+            changed += 1
+    before = json.dumps(brain.config.get("sources"), default=str)
+    for source in brain.config.get("sources") or []:
+        if source.get("node"):
+            source["node"] = right(str(source["node"]))
+        for pattern, to in (source.get("place") or {}).items():
+            new = ["/".join(right(p) for p in str(t).split("/")) for t in as_list(to)]
+            source["place"][pattern] = new if isinstance(to, list) else new[0] if new else to
+    if json.dumps(brain.config.get("sources"), default=str) != before:
+        brain.save_config()
+    for key in ("ruled", "suggested", "rejected"):
+        for p, names in (brain.lock.get(key) or {}).items():
+            brain.lock[key][p] = rights(names)
+    if isinstance(brain.lock.get("nodes"), list):
+        brain.lock["nodes"] = sorted(set(rights(brain.lock["nodes"])))
+    return [f"{changed} pages name a node with other capitals than its page: corrected"] if changed else []
+
+
 def drop_deleted_rules(brain: Brain, unsure: set[str] = frozenset()) -> list[str]:
     """A node whose page was deleted is also taken out of the sources' `place` and `node` in
     brain.yml, which would make its page again: what they filed there goes to the node above
@@ -830,11 +870,13 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
         pre += follow_renames(brain, unsure)
         from brain import deadlinks, moves
         pre += deadlinks.follow_edited_renames(brain)
+        pre += match_case(brain)
         pre += moves.follow_redirects(brain)
         pre += drop_deleted_rules(brain, unsure)
         pre += ensure_pages(brain)
         pre += apply_rules(brain)
         pre += drop_deleted_nodes(brain)
+        pre += deadlinks.match_case(brain)
         pre += deadlinks.link_repository_files(brain)
         pre += deadlinks.unlink_mirrored(brain)
     texts = _pages(brain)

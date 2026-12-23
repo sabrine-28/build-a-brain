@@ -1002,7 +1002,8 @@ as edited. A node's own page stays the brain's, also then.
 the source's repository that were not imported (`../examples/input.toml`) go to the file on
 its website. Links to a page a `mirror: true` source deleted become plain text, and links to
 an imported page renamed and edited in the brain follow it. For a page you deleted yourself
-it asks first (No by default).
+it asks first (No by default). Links and node names that differ from a page's file name only
+in capitals are corrected: Windows and macOS do not mind, the site does.
 
 Pages are found by where they came from, not by where they are: with `brain move`, or
 moved by hand (in Obsidian), a page keeps its `source` and `source_path` front matter, and

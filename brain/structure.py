@@ -122,7 +122,18 @@ def parse_node(item) -> dict:
 
 
 def head_nodes(brain: Brain) -> list[dict]:
-    return [parse_node(i) for i in brain.config.get("head_nodes") or []]
+    """The head nodes in brain.yml. A node is named by its page: one whose page has capitals
+    in its file name (`HDD-Reader.md`) has them too. Windows and macOS find the page either
+    way; the site's links, built on Linux, need the name as it is."""
+    nodes = [parse_node(i) for i in brain.config.get("head_nodes") or []]
+    folder = brain.vault / "brain"
+    if nodes and folder.is_dir():
+        stems = [p.name[:-3] for p in folder.iterdir() if p.name.endswith(".md")]
+        for n in nodes:
+            found = [s for s in stems if s.lower() == n["name"]]
+            if len(found) == 1:
+                n["name"] = found[0]
+    return nodes
 
 
 def node_dir(name: str) -> str:
@@ -139,7 +150,7 @@ def configure(brain: Brain, new: list) -> list[str]:
     out = []
     for item in new:
         n = parse_node(item)
-        old = nodes.get(n["name"])
+        old = next((o for name, o in nodes.items() if name.lower() == n["name"]), None)
         if old:
             old["description"] = n["description"] or old["description"]
             if isinstance(item, dict) and item.get("title"):
