@@ -512,6 +512,7 @@ in `brain.yml` draws only reviewed connections and nodes.
 Click or hover a page in the graph to light up its way through its nodes to the main one,
 everything under it, and its `link:` lines. Its other connections stay in the background
 and are listed in the panel that opens.
+**Hide suggested lines**, under the graph, hides the dashed ones in your browser.
 
 The sidebar and breadcrumbs follow nodes, whatever folders pages sit in under
 `vault/brain/`. To browse the folders instead (for example notes kept in the same folders

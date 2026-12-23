@@ -134,6 +134,7 @@ export default ((userOpts?: Partial<BrainHomeOptions>) => {
         <div class="brain-legend" aria-label="Wiki folders" hidden={opts.legend === false}></div>
         <p class="brain-caveat" hidden={opts.stats === false}>
           <span class="brain-stats"></span>
+          <button type="button" class="brain-dashed" hidden></button>
         </p>
 
         <form class="brain-ask" autocomplete="off" role="search">
