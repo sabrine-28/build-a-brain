@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import functools
 import hashlib
 import re
 import subprocess
@@ -175,15 +177,21 @@ def title_for(key: str, label: str = "Home") -> str:
     return key.rsplit("/", 1)[-1].replace("-", " ")
 
 
+@functools.lru_cache(maxsize=4096)
+def _yaml(header: str):
+    """A page's front matter: `brain update` reads each page's many times."""
+    return yaml.safe_load(header) or {}
+
+
 def split_front_matter(text: str) -> tuple[dict, str]:
     text = plain(text)
     if text.startswith("---\n"):
         end = text.find("\n---", 4)
         if end != -1:
             try:
-                data = yaml.safe_load(text[4:end]) or {}
+                data = _yaml(text[4:end])
                 if isinstance(data, dict):
-                    return data, text[end + 4:].lstrip("\n")
+                    return copy.deepcopy(data), text[end + 4:].lstrip("\n")
             except yaml.YAMLError:
                 pass
     return {}, text

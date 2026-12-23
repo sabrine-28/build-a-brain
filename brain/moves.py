@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import posixpath
 import re
 from pathlib import Path
@@ -237,8 +238,13 @@ def _vault_rel(brain: Brain, path: str) -> str:
 
 
 def _files(brain: Brain) -> set[str]:
-    return {p.relative_to(brain.vault).as_posix() for p in brain.vault.rglob("*")
-            if p.is_file() and not any(part.startswith(".") for part in p.relative_to(brain.vault).parts)}
+    out = set()
+    for folder, folders, names in os.walk(brain.vault):
+        folders[:] = [d for d in folders if not d.startswith(".")]
+        at = os.path.relpath(folder, brain.vault).replace(os.sep, "/")
+        out.update(n if at == "." else f"{at}/{n}" for n in names
+                   if not n.startswith(".") and os.path.isfile(os.path.join(folder, n)))
+    return out
 
 
 def plan_move(brain: Brain, src: str, dest: str) -> dict[str, str]:

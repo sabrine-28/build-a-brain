@@ -310,6 +310,24 @@ def _lower_ancestry(name: str, nodes: dict[str, dict]) -> set[str]:
     return seen
 
 
+def _above(name: str, nodes: dict[str, dict]) -> set[str]:
+    """Every node a node sits under, up to its head nodes."""
+    seen, todo = set(), list(nodes[name]["part_of"]) if name in nodes else []
+    while todo:
+        n = todo.pop()
+        if n in nodes and n not in seen:
+            seen.add(n)
+            todo += nodes[n]["part_of"]
+    return seen
+
+
+def deepest(names: list[str], nodes: dict[str, dict]) -> list[str]:
+    """The nodes a page is shown in. One it names that holds another it names is left out: with
+    `nodes: [Iron, Iron-tests]`, Iron-tests under Iron, the page is in Iron through Iron-tests."""
+    above = {n: _above(n, nodes) for n in names}
+    return [n for n in names if not any(n in above[m] and m not in above[n] for m in names)]
+
+
 def _is_navigation(front: dict) -> bool:
     return front.get("knowledge_role") == "navigation"
 
@@ -983,12 +1001,17 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
     index = relevance.build(content, titles)
 
     members, suggested = defaultdict(list), defaultdict(list)
+    shown = defaultdict(list)        # node -> the pages listed in it, each in its deepest nodes
     unknown = defaultdict(list)
     for p in content:
         for n in as_list(fronts[p].get("nodes")):
             (members if n in nodes else unknown)[n].append(p)
+        mine = [n for n in as_list(fronts[p].get("nodes")) if n in nodes]
+        for n in deepest(mine, nodes):
+            shown[n].append(p)
+        held = set(mine).union(*(_above(n, nodes) for n in mine))
         for n in as_list(fronts[p].get("suggested_nodes")):
-            if n in nodes:
+            if n in nodes and n not in held:
                 suggested[n].append(p)
     circular = []
     for name, info in nodes.items():
@@ -1080,7 +1103,7 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
         text = writes.get(path, texts.get(path))
         if text is None:
             continue
-        listing = _listing(name, nodes, members, suggested, shared, titles, index, vectors, content, tree_count)
+        listing = _listing(name, nodes, shown, suggested, shared, titles, index, vectors, content, tree_count)
         new = set_block(text, "pages", listing)
         if new != text:
             writes[path] = new
@@ -1192,7 +1215,7 @@ def _listing(name, nodes, members, suggested, shared, titles, index, vectors, co
                       + "\n".join(f"- {_link(titles[p], p)}" for p in sugg))
     lines = ["## Pages", "", "\n\n".join(blocks) or "No pages yet."]
     vec = vectors.get(name, {})
-    inside = set(own) | set(sugg)
+    inside = _tree_pages(name, nodes, members, suggested, shared, set())
     elsewhere = sorted(((p, index.score(index.vectors.get(p, {}), vec)) for p in content
                         if p not in inside and p in shared), key=lambda s: (-s[1], s[0]))
     elsewhere = [s for s in elsewhere if s[1] >= relevance.RELATED_MIN][:8]
@@ -1410,7 +1433,11 @@ def site_data(brain: Brain) -> dict:
         front = fronts[p]
         name = by_path.get(p)
         mine = [n for n in as_list(front.get("nodes")) if n in nodes and not name]   # a node's: `partOf`, or a link
-        sugg = [n for n in as_list(front.get("suggested_nodes")) if n in nodes and n not in mine]
+        held = set(mine).union(*(_above(n, nodes) for n in mine))
+        sugg = [n for n in as_list(front.get("suggested_nodes")) if n in nodes and n not in held]
+        mine = deepest(mine, nodes)
+        near = set(nodes[name]["part_of"] if name else mine)
+        far = {a for n in near for a in _above(n, nodes)} | held
         if name:
             parents = nodes[name]["part_of"]
             cluster = (heads_of(name, nodes) or [""])[0]
@@ -1427,6 +1454,7 @@ def site_data(brain: Brain) -> dict:
             "nodes": mine,
             "suggested": sugg,
             "partOf": [n for n in parents if n in nodes],
+            "above": sorted(sluggify(nodes[n]["path"]) for n in far - near),
             "cluster": cluster,
             "links": sorted(sluggify(q) for q in _links_from(text, page_set) if q != p),
             "related": related,
@@ -1461,6 +1489,8 @@ apply to any AI assistant (Claude, Copilot, Codex, Gemini, ...). Pages are Markd
 - `link: [<page>, ...]` connects a page or node to others with a line, without putting it
   under them (`brain link <page> <page>`). `nodes` does the same between nodes
   of the same rank: two head nodes, or two under the same node.
+- A page can name a node and one below it (`nodes: [Alpha, Alpha-tests]`): it is shown in the
+  deepest one only.
 - A page in no node is normal. It appears in the brain with no edges until it connects.
 - `suggested_nodes:` is added by `brain update` from shared words. Move a suggestion into
   `nodes` to confirm it, or delete it to reject it (it is not suggested again).
