@@ -8,7 +8,8 @@ import path from "path"
 export type BrainPage = {
   node: string // the node this page is ("" for a page that is not a node)
   head: boolean // a head node
-  nodes: string[] // nodes it belongs to (confirmed)
+  nodes: string[] // nodes it belongs to (confirmed), the deepest in each branch
+  above?: string[] // pages of the nodes further up: no line to them, the nearer node has it
   suggested: string[] // nodes `brain update` suggested, not confirmed
   partOf: string[] // for a node: the nodes it sits under
   cluster: string // its head node, for colour and position ("" when in none)

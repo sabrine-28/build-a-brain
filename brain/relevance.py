@@ -17,6 +17,8 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from itertools import repeat
+from operator import mul
 
 from brain.pages import GENERATED_RE, split_front_matter
 
@@ -49,6 +51,7 @@ def words(text: str) -> list[str]:
 class Index:
     vectors: dict[str, dict[str, float]] = field(default_factory=dict)
     idf: dict[str, float] = field(default_factory=dict)
+    _pairs: dict[tuple[str, str], float] = field(default_factory=dict, repr=False)   # asked for more than once
 
     def vector(self, counts: Counter) -> dict[str, float]:
         vec = {w: (1 + math.log(c)) * self.idf.get(w, 0.0) for w, c in counts.items()}
@@ -58,14 +61,21 @@ class Index:
     def score(self, a: dict[str, float], b: dict[str, float]) -> float:
         if len(a) > len(b):
             a, b = b, a
-        return sum(v * b.get(w, 0.0) for w, v in a.items())
+        return sum(map(mul, a.values(), map(b.get, a, repeat(0.0))))
+
+    def between(self, p: str, q: str) -> float:
+        """How alike two pages of the index are, worked out once per pair."""
+        key = (p, q) if p < q else (q, p)
+        if key not in self._pairs:
+            self._pairs[key] = self.score(self.vectors[key[0]], self.vectors[key[1]])
+        return self._pairs[key]
 
     def related(self, page: str, exclude: set[str] = frozenset(), limit: int = RELATED_MAX,
                 minimum: float = RELATED_MIN) -> list[tuple[str, float]]:
         mine = self.vectors.get(page)
         if not mine:
             return []
-        scores = [(other, self.score(mine, vec)) for other, vec in self.vectors.items()
+        scores = [(other, self.between(page, other)) for other in self.vectors
                   if other != page and other not in exclude]
         scores = [s for s in scores if s[1] >= minimum]
         return sorted(scores, key=lambda s: (-s[1], s[0]))[:limit]

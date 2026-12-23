@@ -159,3 +159,42 @@ def test_brain_move_writes_nodes_for_a_node_too(root, monkeypatch):
     got = front(root, "brain/Sample.md")
     assert got["nodes"] == ["theory"] and "part_of" not in got
     assert cli.main(["move", "materials", "--to", "theory"]) != 0
+
+
+# ------------------------------------------------------------------ the deepest node
+
+
+def test_a_page_is_shown_in_its_deepest_node(root):
+    path = root / "vault/brain/Log.md"
+    path.write_text(page("Log", "log", nodes=["Reader", "Sample", "theory"]))
+    out = "\n".join(structure.refresh(project.load(root)))
+    s = site(root)["brain/Log"]
+    assert s["nodes"] == ["Sample", "theory"] and s["above"] == ["brain/Reader"] and s["cluster"] == "Reader"
+    assert "Log.md" in read(root, "brain/Sample.md") and "Log.md" in read(root, "brain/theory.md")
+    assert "Log.md" not in read(root, "brain/Reader.md") and "(1 pages)" in read(root, "brain/Reader.md")
+    assert front(root, "brain/Log.md")["nodes"] == ["Reader", "Sample", "theory"]       # as written
+    assert "unknown" not in out
+    (root / "vault/brain/Sample.md").unlink()                                          # then the next one up
+    structure.refresh(project.load(root))
+    assert "Log.md" in read(root, "brain/Reader.md") and site(root)["brain/Log"]["nodes"] == ["Reader", "theory"]
+
+
+def test_a_node_knows_the_nodes_further_up(root):
+    (root / "vault/brain/Sub.md").write_text(page("Sub", "s", node=True, nodes=["Sample"]))
+    structure.refresh(project.load(root))
+    s = site(root)
+    assert s["brain/Sub"]["above"] == ["brain/Reader"] and s["brain/Sample"]["above"] == []
+
+
+def test_nodes_in_a_circle_never_hide_a_page(root):
+    for n, o in (("One", "Two"), ("Two", "Three"), ("Three", "One")):
+        (root / f"vault/brain/{n}.md").write_text(page(n, n, node=True, nodes=[o]))
+    (root / "vault/brain/Log.md").write_text(page("Log", "log", nodes=["One", "Two"]))
+    structure.refresh(project.load(root))
+    assert site(root)["brain/Log"]["nodes"] == ["One", "Two"]
+
+
+def test_front_matter_read_twice_is_not_shared():
+    text = "---\nnodes: [a]\n---\n\nx\n"
+    split_front_matter(text)[0]["nodes"].append("b")
+    assert split_front_matter(text)[0]["nodes"] == ["a"]
