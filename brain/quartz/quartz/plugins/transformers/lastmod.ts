@@ -1,8 +1,7 @@
 import fs from "fs"
-import { Repository } from "@napi-rs/simple-git"
+import { execFile } from "child_process"
 import { QuartzTransformerPlugin } from "../types"
-import path from "path"
-import { styleText } from "util"
+import { promisify, styleText } from "util"
 
 export interface Options {
   priority: ("frontmatter" | "git" | "filesystem")[]
@@ -37,6 +36,46 @@ function coerceDate(fp: string, d: any): Date {
   return invalidDate ? new Date() : dt
 }
 
+const run = promisify(execFile)
+
+// When each file was last committed, by its path in the vault. The history is read once for
+// all pages, and again after a commit: asking git page by page walks it every time, which
+// takes minutes in a brain with a long history.
+type Dates = { head: string; dates: Promise<Map<string, number>> }
+const known = new Map<string, Dates>()
+
+async function gitDates(dir: string): Promise<Map<string, number>> {
+  let head = ""
+  try {
+    head = (await run("git", ["rev-parse", "HEAD"], { cwd: dir })).stdout.trim()
+  } catch {
+    // no git, not a repository, or nothing committed yet: the files' own dates are used
+    return new Map()
+  }
+  const had = known.get(dir)
+  if (had?.head === head) return had.dates
+  const dates = readHistory(dir)
+  known.set(dir, { head, dates })
+  return dates
+}
+
+async function readHistory(dir: string): Promise<Map<string, number>> {
+  const dates = new Map<string, number>()
+  try {
+    const args = ["log", "--format=%x01%ct", "--name-only", "-z", "--no-renames", "--relative"]
+    const { stdout } = await run("git", [...args, "--", "."], { cwd: dir, maxBuffer: 2 ** 30 })
+    let when = 0
+    for (const part of stdout.split("\0")) {
+      const text = part.replace(/^\n+/, "")
+      if (text.startsWith("\x01")) when = Number(text.slice(1)) * 1000
+      else if (text && !dates.has(text)) dates.set(text, when) // newest first
+    }
+  } catch (err) {
+    console.log(styleText("yellow", `\nWarning: could not read the dates in git: ${err}`))
+  }
+  return dates
+}
+
 type MaybeDate = undefined | string | number
 export const CreatedModifiedDate: QuartzTransformerPlugin<Partial<Options>> = (userOpts) => {
   const opts = { ...defaultOptions, ...userOpts }
@@ -45,22 +84,7 @@ export const CreatedModifiedDate: QuartzTransformerPlugin<Partial<Options>> = (u
     markdownPlugins(ctx) {
       return [
         () => {
-          let repo: Repository | undefined = undefined
-          let repositoryWorkdir: string
-          if (opts.priority.includes("git")) {
-            try {
-              repo = Repository.discover(ctx.argv.directory)
-              repositoryWorkdir = repo.workdir() ?? ctx.argv.directory
-            } catch (e) {
-              console.log(
-                styleText(
-                  "yellow",
-                  `\nWarning: couldn't find git repository for ${ctx.argv.directory}`,
-                ),
-              )
-            }
-          }
-
+          let dates: Promise<Map<string, number>> | undefined // once per build, not per page
           return async (_tree, file) => {
             let created: MaybeDate = undefined
             let modified: MaybeDate = undefined
@@ -77,18 +101,10 @@ export const CreatedModifiedDate: QuartzTransformerPlugin<Partial<Options>> = (u
                 created ||= file.data.frontmatter.created as MaybeDate
                 modified ||= file.data.frontmatter.modified as MaybeDate
                 published ||= file.data.frontmatter.published as MaybeDate
-              } else if (source === "git" && repo) {
-                try {
-                  const relativePath = path.relative(repositoryWorkdir, fullFp)
-                  modified ||= await repo.getFileLatestModifiedDateAsync(relativePath)
-                } catch {
-                  console.log(
-                    styleText(
-                      "yellow",
-                      `\nWarning: ${file.data.filePath!} isn't yet tracked by git, dates will be inaccurate`,
-                    ),
-                  )
-                }
+              } else if (source === "git") {
+                // a page git does not have yet gets its file's date
+                dates ??= gitDates(ctx.argv.directory)
+                modified ||= (await dates).get(fp)
               }
             }
 

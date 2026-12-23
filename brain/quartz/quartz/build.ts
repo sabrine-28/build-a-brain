@@ -21,6 +21,7 @@ import { getStaticResourcesFromPlugins } from "./plugins"
 import { randomIdNonSecure } from "./util/random"
 import { ChangeEvent } from "./plugins/types"
 import { minimatch } from "minimatch"
+import { BRAIN_DATA, forgetBrainData } from "./util/brainData"
 
 type ContentMap = Map<
   FilePath,
@@ -67,7 +68,8 @@ async function buildQuartz(argv: Argv, mut: Mutex, clientRefresh: () => void) {
 
   const release = await mut.acquire()
   perf.addEvent("clean")
-  await rm(output, { recursive: true, force: true })
+  // Windows refuses to delete a folder while a file in it is in use: try again for a while
+  await rm(output, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   console.log(`Cleaned output directory \`${output}\` in ${perf.timeSince("clean")}`)
 
   perf.addEvent("glob")
@@ -170,8 +172,47 @@ async function startWatching(
       void rebuild(changes, clientRefresh, buildData)
     })
 
+  // The nodes, links and page names, written by `brain site --serve` when they change
+  const brainWatcher = chokidar.watch(BRAIN_DATA, {
+    awaitWriteFinish: { stabilityThreshold: 250 },
+    persistent: true,
+    ignoreInitial: true,
+  })
+  const follow = () => void redraw(clientRefresh, buildData)
+  brainWatcher.on("add", follow).on("change", follow)
+
   return async () => {
-    await watcher.close()
+    await Promise.all([watcher.close(), brainWatcher.close()])
+  }
+}
+
+// These write nothing that depends on the brain's nodes
+const SAME_FOR_ANY_NODES = ["Assets", "Static", "Favicon", "CNAME", "ComponentResources"]
+
+// The brain's nodes changed, not its text: write the pages again from what is already parsed
+async function redraw(clientRefresh: () => void, { ctx, contentMap, mut }: BuildData) {
+  const release = await mut.acquire()
+  try {
+    const perf = new PerfTimer()
+    forgetBrainData()
+    const content = filterContent(
+      ctx,
+      Array.from(contentMap.values())
+        .filter((file) => file.type === "markdown")
+        .map((file) => file.content),
+    )
+    const resources = getStaticResourcesFromPlugins(ctx)
+    for (const emitter of ctx.cfg.plugins.emitters) {
+      if (SAME_FOR_ANY_NODES.includes(emitter.name)) continue
+      const emitted = await emitter.emit(ctx, content, resources)
+      if (Symbol.asyncIterator in emitted) for await (const _file of emitted);
+    }
+    console.log(styleText("green", `Nodes updated in ${perf.timeSince()}`))
+    clientRefresh()
+  } catch (err) {
+    console.log(styleText("yellow", `Could not update the nodes: ${err}`))
+  } finally {
+    release()
   }
 }
 

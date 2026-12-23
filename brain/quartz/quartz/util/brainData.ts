@@ -2,7 +2,7 @@ import fs from "fs"
 import path from "path"
 
 // What `brain site` writes for a flat brain (kb-explorer.json, `flat`): per page address,
-// its nodes and connections. Read once, at build time, by the content index (which hands
+// its nodes and connections. Read by the content index (which hands
 // it to the browser: explorer and home graph) and by the breadcrumbs.
 
 export type BrainPage = {
@@ -27,11 +27,17 @@ export type BrainData = {
   heads: string[]
 }
 
+export const BRAIN_DATA = "kb-explorer.json"
+
 let cached: BrainData | null | undefined
+// `brain site --serve` wrote the file again
+export function forgetBrainData() {
+  cached = undefined
+}
 export function brainData(): BrainData | null {
   if (cached !== undefined) return cached
   try {
-    const raw = JSON.parse(fs.readFileSync(path.join(process.cwd(), "kb-explorer.json"), "utf-8"))
+    const raw = JSON.parse(fs.readFileSync(path.join(process.cwd(), BRAIN_DATA), "utf-8"))
     cached = raw.flat ?? null
   } catch {
     cached = null
