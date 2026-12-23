@@ -89,7 +89,7 @@ def merged_ok(folder):
     names = {n["name"]: n["description"] for n in structure.head_nodes(project.load(folder))}
     assert set(names) == {"materials", "software", "people"}
     assert "what we study" in names["materials"] and "stock we buy" in names["materials"]
-    assert front(folder, "brain/suppliers.md")["part_of"] == ["materials"]
+    assert front(folder, "brain/suppliers.md")["nodes"] == ["materials"]
     assert "brain/Iron.md" in read(folder, "brain/materials.md") and "brain/suppliers.md" in read(folder, "brain/materials.md")
     assert len(list((folder / "vault/raw").glob("same*.png"))) == 1
 
@@ -226,7 +226,7 @@ def test_nodes_never_sit_under_themselves(tmp_path):
     b = make(tmp_path / "b", "B", {"top": "t"}, {"brain/y.md": page("y", "y", node=True, part_of=["x"]),
                                                  "brain/x.md": page("x", "x", node=True, part_of=["top"])})
     merge.merge(str(a), str(b), str(a))
-    assert front(a, "brain/x.md")["part_of"] == ["y", "top"] and front(a, "brain/y.md")["part_of"] == ["top"]
+    assert front(a, "brain/x.md")["nodes"] == ["y", "top"] and front(a, "brain/y.md")["nodes"] == ["top"]
 
 
 @pytest.fixture
@@ -245,7 +245,7 @@ def test_new_nodes_across_both(related):
     assert "Possible nodes" in next((a / "knowledge").glob("merged-*.md")).read_text()
     history.undo(history.load(a))
     merge.merge(str(a), str(b), str(a), ask=lambda g, titles: "Ferroelectrics: switching")
-    assert front(a, "brain/ferroelectrics.md")["part_of"] == ["work"]
+    assert front(a, "brain/ferroelectrics.md")["nodes"] == ["work"]
     assert front(a, "brain/b1.md")["nodes"] == ["work", "ferroelectrics"]
     assert "brain/b1.md" in read(a, "brain/ferroelectrics.md")
 
@@ -256,13 +256,13 @@ def test_groups_one_brain_already_had_are_not_offered(related, tmp_path):
     (tmp_path / "fork/vault/brain/other.md").write_text(page("Other", "Unlike.", nodes=["work"]))
     out = "\n".join(merge.merge(str(a), str(tmp_path / "fork"), str(a), new_nodes=True))
     assert "could become nodes" not in out
-    assert all(split_front_matter(f.read_text())[0].get("part_of") is None for f in (a / "vault/brain").glob("*.md"))
+    assert all(split_front_matter(f.read_text())[0].get("node") is not True or f.stem in ("top", "work") for f in (a / "vault/brain").glob("*.md"))
 
 
 def test_new_nodes_without_asking(related):
     a, b = related
     merge.merge(str(a), str(b), str(a), new_nodes=True)
-    made = [p for p in (a / "vault/brain").glob("*.md") if split_front_matter(p.read_text())[0].get("part_of") == ["work"]]
+    made = [p for p in (a / "vault/brain").glob("*.md") if {"node": True, "nodes": ["work"]}.items() <= split_front_matter(p.read_text())[0].items()]
     assert len(made) == 1
 
 
@@ -627,7 +627,7 @@ def test_update_repairs_pages_given_a_second_header(one, end):
     text = read(one, "brain/toolkit.md")
     got = front(one, "brain/toolkit.md")
     assert text.count("---\n") == 2 and text.count("node: true") == 1 and "What it does." in text
-    assert (got["title"], got["source"], got["part_of"], got["nodes"]) == ("Toolkit", "w", ["software"], ["materials", "software"])
+    assert (got["title"], got["source"], got["nodes"], got["link"]) == ("Toolkit", "w", ["software"], ["materials"])
     assert "\n---\n\nA line above, not a header.\n\n---\n" in read(one, "brain/Rule.md")
     assert "two headers" not in "\n".join(structure.refresh(project.load(one)))
 

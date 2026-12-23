@@ -695,10 +695,13 @@ def _wiki(text: str, changed: dict[str, str]) -> str:
 def _page(p: Plan, f: str, text: str, clash: str | None) -> str:
     """Its page as it is written in the host: nodes, source and title follow."""
     front, _ = split_front_matter(text)
-    keys = {k: _names(p, front[k]) for k in ("nodes", "suggested_nodes", "part_of")
+    if "part_of" in front:      # an older brain's way to say what a node sits under
+        text = set_front(text, part_of=None, nodes=front["part_of"] or front.get("nodes"))
+        front, _ = split_front_matter(text)
+    keys = {k: _names(p, front[k]) for k in ("nodes", "suggested_nodes", "link")
             if k in front and _names(p, front[k]) != flat.as_list(front[k])}
     if f in p.as_page:
-        keys.update(node=None, part_of=None, nodes=[p.as_page[f]])
+        keys.update(node=None, nodes=[p.as_page[f]])
     elif f in p.copy and p.copy[f] == flat.node_path(p.nodes.get(flat.stem(f), "")) and flat.stem(f) in p.nodes \
             and front.get("node") is not True:
         keys["node"] = True
@@ -834,10 +837,12 @@ def _under(host: Brain, p: Plan) -> None:
         if me not in p.joined or me not in nodes or nodes[me]["head"]:
             continue
         for parent in (p.nodes.get(n, n) for n in info["part_of"]):
-            if parent in nodes and parent not in nodes[me]["part_of"] and me not in flat._lower_ancestry(parent, nodes):
+            path = host.vault / nodes[me]["path"]
+            front = split_front_matter(path.read_text(encoding="utf-8"))[0]
+            named = flat.as_list(front.get("part_of") or front.get("nodes"))
+            if parent in nodes and parent not in named and me not in flat._lower_ancestry(parent, nodes):
                 nodes[me]["part_of"].append(parent)
-                path = host.vault / nodes[me]["path"]
-                path.write_text(set_front(path.read_text(encoding="utf-8"), part_of=nodes[me]["part_of"]),
+                path.write_text(set_front(path.read_text(encoding="utf-8"), nodes=named + [parent], part_of=None),
                                 encoding="utf-8", newline="\n")
 
 
@@ -897,7 +902,7 @@ def _make_node(host: Brain, group: dict, item: str) -> str:
         if path.exists():
             raise BrainError(f"vault/{flat.node_path(n['name'])} is a page, not a node: choose another name")
         path.write_text(set_front(f"{n['description']}\n" if n["description"] else "", title=n["title"], node=True,
-                                  part_of=group["heads"], description=n["description"]),
+                                  nodes=group["heads"], description=n["description"]),
                         encoding="utf-8", newline="\n")
     for f in sorted(group["pages"]):
         page = host.vault / f
@@ -929,7 +934,7 @@ def _report(host: Brain, p: Plan, groups: list[dict]) -> str | None:
     if groups:
         lines += ["## Possible nodes", "",
                   "Groups of related pages from both brains that no node holds. If a group is one topic, make it a "
-                  "node: a page with `node: true` and `part_of: [<node>]`, and add its name to the pages' `nodes`.", ""]
+                  "node: a page with `node: true` and `nodes: [<node>]`, and add its name to the pages' `nodes`.", ""]
         lines += [f"- **{', '.join(g['words'])}**: " + ", ".join(f"`{f}`" for f in sorted(g["pages"])) for g in groups]
         lines.append("")
     base = f"knowledge/merged-{p.name}-{dt.date.today()}"

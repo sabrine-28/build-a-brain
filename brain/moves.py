@@ -346,6 +346,7 @@ def apply_moves(brain: Brain, mapping: dict[str, str], *, moved: bool = False) -
         out.append(f"  links rewritten in {len(others)} other pages")
     if rel_note:
         out.append(f"  {rel_note}")
+    _rename_links(brain, mapping)
     if renamed_nodes:
         out += _rename_nodes(brain, renamed_nodes)
     return out
@@ -368,8 +369,25 @@ def _node_renames(brain: Brain, mapping: dict[str, str], *, moved: bool = False)
     return out
 
 
+def _rename_links(brain: Brain, mapping: dict[str, str]) -> None:
+    """`link:` names pages by their file name: it follows a renamed page."""
+    from brain import flat
+    from brain.pages import set_front
+    names = {flat.stem(o).lower(): flat.stem(n) for o, n in mapping.items()
+             if o.endswith(".md") and flat.stem(o) != flat.stem(n)}
+    if not names or not flat.is_flat(brain):
+        return
+    for page in sorted(f for f in _files(brain) if f.endswith(".md")):
+        path = brain.vault / page
+        text = path.read_text(encoding="utf-8", errors="replace")
+        have = flat.as_list(split_front_matter(text)[0].get("link"))
+        new = [names.get(flat.stem(n.removesuffix(".md") + ".md").lower(), n) for n in have]
+        if new != have:
+            path.write_text(set_front(text, link=new), encoding="utf-8", newline="\n")
+
+
 def _rename_nodes(brain: Brain, renamed: dict[str, str]) -> list[str]:
-    """After a node page is renamed: every page's `nodes`, `suggested_nodes` and `part_of`,
+    """After a node page is renamed: every page's `nodes`, `suggested_nodes`,
     the head node's name and the sources' `node` and `place` in brain.yml, and brain.lock's
     suggestions follow."""
     from brain import flat, structure
@@ -397,7 +415,7 @@ def _rename_nodes(brain: Brain, renamed: dict[str, str]) -> list[str]:
         path = brain.vault / page
         text = path.read_text(encoding="utf-8", errors="replace")
         front, _ = split_front_matter(text)
-        keys = {k: swap(front[k]) for k in ("nodes", "suggested_nodes", "part_of")
+        keys = {k: swap(front[k]) for k in ("nodes", "suggested_nodes")
                 if k in front and swap(front[k]) != flat.as_list(front[k])}
         if keys:
             path.write_text(set_front(text, **keys), encoding="utf-8", newline="\n")

@@ -78,7 +78,7 @@ def test_flatten_turns_folders_into_nodes_and_links_follow(brain_dir, wiki):
     assert not (v / "nodes").exists() and not (v / "team-wiki").exists()
     assert front(v / "brain" / "workflows.md")["node"] is True
     guides = front(v / "brain" / "Guides.md")
-    assert guides["node"] is True and guides["part_of"] == ["workflows"]
+    assert guides["node"] is True and guides["nodes"] == ["workflows"]
     assert front(v / "brain" / "Getting-started.md")["nodes"] == ["Guides"]
     # brain/software.md (the head node) has its name and title, without case: "<node> - <title>"
     assert front(v / "brain" / "software - Software.md")["nodes"] == ["software"]
@@ -107,7 +107,7 @@ def test_flatten_a_brain_made_before_head_nodes(brain_dir, wiki):
     flat.flatten(project.load(brain_dir))
     structure.refresh(project.load(brain_dir))
     v = brain_dir / "vault"
-    assert front(v / "brain" / "guides.md") == {"title": "guides", "node": True, "part_of": ["workflows"]}
+    assert front(v / "brain" / "guides.md") == {"title": "guides", "node": True, "nodes": ["workflows"]}
     assert front(v / "brain" / "Getting-started.md")["nodes"] == ["guides"]
     assert front(v / "brain" / "team-wiki - Software.md")["nodes"] == ["software"]
     assert front(v / "brain" / "Scratch.md")["nodes"] == ["workflows"]       # the source's node
@@ -187,7 +187,7 @@ def test_pages_renamed_by_hand_are_followed(brain_dir, wiki):
     structure.refresh(project.load(brain_dir))
     b = project.load(brain_dir)
     assert [n["name"] for n in structure.head_nodes(b)] == ["materials", "software", "methods"]
-    assert front(v / "brain" / "Tutorials.md")["part_of"] == ["methods"]
+    assert front(v / "brain" / "Tutorials.md")["nodes"] == ["methods"]
     assert not (v / "brain" / "workflows.md").exists()
 
 
@@ -205,7 +205,7 @@ def test_move_puts_pages_in_a_node(brain_dir, wiki, capsys):
     assert "nodes" not in front(v / "brain" / "Scratch.md")
     # a node's page: the nodes it sits under, never under itself
     main(root + ["move", "Guides", "--to", "software", "--to", "workflows"])
-    assert front(v / "brain" / "Guides.md")["part_of"] == ["software", "workflows"]
+    assert front(v / "brain" / "Guides.md")["nodes"] == ["software", "workflows"]
     assert "[Guides](brain/Guides.md)" in (v / "brain" / "software.md").read_text()
     capsys.readouterr()
     assert main(root + ["move", "workflows", "--to", "Guides"]) == 1
@@ -224,7 +224,7 @@ def test_changing_node_and_place_in_brain_yml_moves_pages(brain_dir, wiki):
     b.save_config()
     structure.refresh(project.load(brain_dir))
     assert front(v / "brain" / "Meeting-notes.md")["nodes"] == ["howtos"]   # was in no node
-    assert front(v / "brain" / "howtos.md")["part_of"] == ["workflows"]
+    assert front(v / "brain" / "howtos.md")["nodes"] == ["workflows"]
     assert front(v / "brain" / "Scratch.md")["nodes"] == ["software"]
     # filed by hand in a folder before flattening: keeps its node
     assert front(v / "brain" / "Getting-started.md")["nodes"] == ["Guides"]

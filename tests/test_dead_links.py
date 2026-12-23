@@ -202,7 +202,7 @@ def test_a_head_node_uses_its_pages_own_capitals(capitals):
         for rel in ("brain/index.md", "contents/index.md", "brain/In.md"):
             assert "brain/Magnetic-Reader.md" in read(root, rel) and "magnetic-reader.md" not in read(root, rel)
         assert "nodes: [Magnetic-Reader]" in read(root, "brain/Low.md")
-        assert "part_of: [Magnetic-Reader]" in read(root, "brain/Sub.md")
+        assert "nodes: [Magnetic-Reader]" in read(root, "brain/Sub.md")
         own = read(root, "brain/Magnetic-Reader.md")
         assert "The reader detects data." in own and all(f"brain/{n}.md" in own for n in ("In", "Low", "Sub"))
         data = flat.site_data(project.load(root))
@@ -220,7 +220,7 @@ def test_rules_and_an_earlier_lowercase_node(capitals, tmp_path):
     out = "\n".join(structure.refresh(project.load(root)))
     source = project.load(root).sources()[0]
     assert source["node"] == "Magnetic-Reader" and source["place"]["B/"] == "Magnetic-Reader/deep"
-    assert "deleted" not in out and "part_of: [Magnetic-Reader]" in read(root, "brain/deep.md")
+    assert "deleted" not in out and "nodes: [Magnetic-Reader]" in read(root, "brain/deep.md")
 
 
 def test_renaming_a_head_nodes_page_with_capitals(capitals):

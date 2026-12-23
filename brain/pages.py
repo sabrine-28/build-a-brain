@@ -43,7 +43,7 @@ def set_block(text: str, name: str, content: str | None, *, after: str | None = 
 # (set by people, AI assistants or `brain update`), and what makes a page a node. Like
 # generated sections, they never make an imported page count as edited, and `brain update`
 # keeps them when it refreshes the page from its source.
-BRAIN_KEYS = ("nodes", "suggested_nodes", "node", "part_of")
+BRAIN_KEYS = ("nodes", "suggested_nodes", "node", "link", "part_of")   # part_of: older brains, see flat.one_line
 
 
 def plain(text: str) -> str:

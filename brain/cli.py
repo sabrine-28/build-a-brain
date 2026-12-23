@@ -178,6 +178,19 @@ def cmd_move(args) -> int:
     return history.run(brain, "move", perform)
 
 
+def cmd_link(args) -> int:
+    from brain import flat
+    brain = project.load(args.root)
+    if not flat.is_flat(brain):
+        raise BrainError("`brain link` needs a flat brain (`brain flatten`)")
+
+    def perform(record):
+        print("\n".join(flat.link(project.load(args.root), args.page, args.to, remove=args.remove)))
+        print("\n".join(structure.refresh(project.load(args.root))))
+        return 0
+    return history.run(brain, "link", perform)
+
+
 def cmd_check(args) -> int:
     from brain import check
     errors, counts = check.check(project.load(args.root))
@@ -521,6 +534,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="show what would change")
     p.set_defaults(func=cmd_move)
 
+    p = sub.add_parser("link", help="flat brain: connect a page or node to others with a line, without putting "
+                       "it under them (`brain link materials reader`)")
+    p.add_argument("page", help="the page or node, by its file name")
+    p.add_argument("to", nargs="+", metavar="PAGE", help="what to link it to")
+    p.add_argument("--remove", action="store_true", help="take the link away")
+    p.set_defaults(func=cmd_link)
+
     p = sub.add_parser("check", help="check that every link and reviewed connection resolves and "
                        "pages have titles (CI runs it before building the site)")
     p.set_defaults(func=cmd_check)
@@ -575,7 +595,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_sync)
 
     sub.add_parser("history", help="list local update/sync checkpoints").set_defaults(func=cmd_history)
-    p = sub.add_parser("undo", help="restore the state before the latest update, sync, move, flatten, share, prune or merge")
+    p = sub.add_parser("undo", help="restore the state before the latest update, sync, move, link, flatten, share, prune or merge")
     p.add_argument("--dry-run", action="store_true", help="preview without restoring files or Git state")
     p.add_argument("--shared", action="store_true", help="create a corrective commit for the last sync's own commit; does not push")
     p.set_defaults(func=cmd_undo)

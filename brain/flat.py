@@ -21,7 +21,7 @@ where it is stored, and can belong to several:
 
 A node is a page. The head nodes are the ones in brain.yml (`vault/brain/<name>.md`); any
 other page with `node: true` is a node below them, sitting under one or more nodes with
-`part_of: [materials]`. People define the head nodes; nodes below them can be written by
+`nodes: [materials]`. People define the head nodes; nodes below them can be written by
 hand, but mostly form as the brain grows: `brain update` lists groups of connected pages
 that could become a node. A page in no node is normal: it appears in the brain with no
 edges until it connects to something.
@@ -179,7 +179,7 @@ def nodes_of(brain: Brain, fronts: dict[str, dict], titles: dict[str, str]) -> d
     brain.yml, then pages with `node: true` (named by their file name)."""
     from brain import structure
     out = {}
-    for n in structure.head_nodes(brain):
+    for n in structure.head_nodes(brain):    # they sit at the top: their `nodes` are links (`links_of`)
         path = node_path(n["name"])
         out[n["name"]] = {"path": path, "title": titles.get(path) or n["title"],
                           "description": n["description"], "part_of": [], "head": True}
@@ -187,8 +187,100 @@ def nodes_of(brain: Brain, fronts: dict[str, dict], titles: dict[str, str]) -> d
         if front.get("node") is True and path.startswith(BRAIN + "/") and stem(path) not in out:
             out[stem(path)] = {"path": path, "title": titles[path],
                                "description": str(front.get("description") or ""),
-                               "part_of": [p for p in as_list(front.get("part_of")) if p != stem(path)],
+                               "part_of": [p for p in as_list(front.get("part_of") or front.get("nodes")) if p != stem(path)],
                                "head": False}
+    # Nodes of the same rank are linked, not put under each other: two that sit under the same
+    # node, or that name each other.
+    named = {n: [p for p in i["part_of"] if p in out] for n, i in out.items()}
+    for n, info in out.items():
+        info["beside"] = [p for p in named[n] if not out[p]["head"]
+                          and (n in named[p] or set(named[p]) & (set(named[n]) - {p}))]
+        info["part_of"] = [p for p in info["part_of"] if p not in info["beside"]]
+    return out
+
+
+def links_of(fronts: dict[str, dict], nodes: dict[str, dict]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """(page -> the pages it is linked to, name -> the pages using it that no page has): what
+    `link:` names, a page or node by its file name, and what `nodes` names on a node of the
+    same rank: another head node, or one under the same node (`nodes_of`). A shared page never names a private note."""
+    named: dict[str, list[str]] = defaultdict(list)
+    for p in sorted(fronts):
+        named[stem(p).lower()].append(p)
+    by_path = {i["path"]: i for i in nodes.values()}
+    out, unknown = {}, defaultdict(list)
+    for page, front in fronts.items():
+        names = as_list(front.get("link"))
+        if by_path.get(page, {}).get("head"):
+            names = names + [n for n in as_list(front.get("nodes")) if n in nodes]
+        elif page in by_path:
+            names = names + by_path[page]["beside"]
+        for name in names:
+            if is_external(name):
+                continue
+            found = named.get(stem(name.strip().removesuffix(".md") + ".md").lower(), [])
+            path = next((p for p in found if p in by_path), found[0] if found else None)
+            if path is None:
+                unknown[name].append(page)
+            elif path != page and path not in out.get(page, []) \
+                    and (page.startswith(PRIVATE + "/") or not path.startswith(PRIVATE + "/")):
+                out.setdefault(page, []).append(path)
+    return out, unknown
+
+
+def one_line(brain: Brain) -> list[str]:
+    """`part_of`, which older brains used for the nodes a node sits under, becomes `nodes`,
+    as on any page. A `nodes` it had next to it was not followed, only drawn as a line: `link`."""
+    texts = _pages(brain)
+    fronts = {p: split_front_matter(t)[0] for p, t in texts.items()}
+    nodes = nodes_of(brain, fronts, {p: "" for p in texts})
+    paths = {i["path"]: i for i in nodes.values()}
+    changed = 0
+    for p, front in fronts.items():
+        if "part_of" not in front:
+            continue
+        above, beside = as_list(front["part_of"]), as_list(front.get("nodes"))
+        keys = {"part_of": None, "nodes": list(dict.fromkeys(above + beside))}
+        if p in paths and above:
+            keys["nodes"] = above
+            keys["link"] = list(dict.fromkeys(as_list(front.get("link")) + [n for n in beside if n not in above]))
+        (brain.vault / p).write_text(set_front(texts[p], **keys), encoding="utf-8", newline="\n")
+        changed += 1
+    out = [f"{changed} nodes: `part_of` is now written `nodes`, as on any page"] if changed else []
+    if not brain.lock.get("nodes_nest"):      # once: what `nodes` on a node's page newly does
+        brain.lock["nodes_nest"] = True
+        moved = [f"{n} (under {', '.join(i['part_of'])})" for n, i in sorted(nodes.items())
+                 if i["part_of"] and "part_of" not in fronts[i["path"]]]
+        if moved:
+            out.append("nodes that sit under the nodes in their `nodes`: " + ", ".join(moved))
+    return out
+
+
+def link(brain: Brain, name: str, targets: list[str], *, remove: bool = False) -> list[str]:
+    """`brain link`: draw a line between a page and others (`link:` in its front matter), or
+    take it away. The line is the same from both sides, so it is written on one."""
+    (page, *more), others = find_pages(brain, [name]), find_pages(brain, targets)
+    if more:
+        raise BrainError(f"`{name}` is several pages: link one at a time")
+    out = []
+    for other in others:
+        if other == page:
+            raise BrainError(f"`{name}` cannot be linked to itself")
+        fronts = {p: split_front_matter(_read(brain, p))[0] for p in (page, other)}
+        have = {p: [n for n in as_list(fronts[p].get("link")) if stem(n.removesuffix(".md") + ".md").lower() == stem(o).lower()]
+                for p, o in ((page, other), (other, page))}
+        if remove:
+            for p in (page, other):
+                if have[p]:
+                    keep = [n for n in as_list(fronts[p].get("link")) if n not in have[p]]
+                    (brain.vault / p).write_text(set_front(_read(brain, p), link=keep), encoding="utf-8", newline="\n")
+            out.append(f"{stem(page)} and {stem(other)}: " + ("no longer linked" if any(have.values()) else
+                       "no `link:` between them (a link in the text, or `nodes:`, is changed in the page)"))
+        elif any(have.values()):
+            out.append(f"{stem(page)} and {stem(other)}: already linked")
+        else:
+            new = as_list(fronts[page].get("link")) + [stem(other)]
+            (brain.vault / page).write_text(set_front(_read(brain, page), link=new), encoding="utf-8", newline="\n")
+            out.append(f"{stem(page)} and {stem(other)}: linked")
     return out
 
 
@@ -281,7 +373,7 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
         path = names.page(f"{d}/index.md", title=_file_title(brain, f"{d}/index.md"), node=parent)
         name = stem(path)
         folder_node[d] = name
-        node_front[path] = {"node": True, "part_of": [parent] if parent else None}
+        node_front[path] = {"node": True, "nodes": [parent] if parent else None}
         if f"{d}/index.md" in files:
             mapping[f"{d}/index.md"] = path
         else:
@@ -496,7 +588,7 @@ def move(brain: Brain, pages: list[str], targets: list[str], *, also: bool = Fal
          dry_run: bool = False) -> list[str]:
     """Put pages in nodes (their `nodes:`), replacing the ones they are in, or adding to
     them with `also`; `none` takes them out of every node. For a node's page: the nodes it
-    sits under (`part_of:`). Nothing moves on disk: a flat brain has no folders."""
+    sits under (also `nodes:`). Nothing moves on disk: a flat brain has no folders."""
     if not targets and not none:
         raise BrainError("say which node: `brain move <page>... --to <node>`, or --none")
     rels = find_pages(brain, pages)
@@ -515,17 +607,17 @@ def move(brain: Brain, pages: list[str], targets: list[str], *, also: bool = Fal
     out, writes = [], {}
     for rel in rels:
         me = stem(rel) if nodes.get(stem(rel), {}).get("path") == rel else None   # a node's own page
-        key = "part_of" if me else "nodes"
         if me:
             if nodes[me]["head"]:
-                raise BrainError(f"`{me}` is a head node: head nodes sit at the top of the brain")
+                raise BrainError(f"`{me}` is a head node: head nodes sit at the top of the brain "
+                                 f"(`brain link {me} <node>` connects two)")
             for n in names:
                 if n == me or me in _lower_ancestry(n, nodes):
                     raise BrainError(f"`{n}` is `{me}` or sits under it: a node cannot sit under itself")
-        current = as_list(fronts[rel].get(key))
+        current = as_list(fronts[rel].get("part_of") or fronts[rel].get("nodes"))
         new = [] if none else (current + [n for n in names if n not in current] if also else names)
-        keys = {key: new or None}
-        if key == "nodes":
+        keys = {"nodes": new or None, "part_of": None}
+        if not me:
             keys["suggested_nodes"] = [n for n in as_list(fronts[rel].get("suggested_nodes"))
                                        if n not in new] or None
         writes[rel] = set_front(texts[rel], **keys)
@@ -678,7 +770,7 @@ def ensure_pages(brain: Brain) -> list[str]:
                     if name in heads or (brain.vault / node_path(name)).exists():
                         continue
                     write(node_path(name), set_front("", title=name, node=True,
-                                                     part_of=[parent] if parent else None))
+                                                     nodes=[parent] if parent else None))
     write(f"{structure.contents_dir(brain)}/index.md", structure.GUIDE_PAGE)
     keep = brain.vault / FILES / ".gitkeep"
     if not (brain.vault / FILES).is_dir():
@@ -718,7 +810,7 @@ def apply_rules(brain: Brain) -> list[str]:
             text = _read(brain, rel)
             front, _ = split_front_matter(text)
             if front.get("node") is True:
-                continue  # a node's own page: its place is part_of
+                continue  # a node's own page: people say what it sits under
             rule = rule_nodes(source, rec.get("from", "")) or as_list(source.get("node"))
             if not rule:
                 continue  # no rule for this page: it keeps the nodes it has
@@ -759,7 +851,7 @@ def match_case(brain: Brain) -> list[str]:
         return list(dict.fromkeys(right(n) for n in as_list(names)))
     changed = 0
     for p, front in fronts.items():
-        keys = {k: rights(front[k]) for k in ("nodes", "suggested_nodes", "part_of")
+        keys = {k: rights(front[k]) for k in ("nodes", "suggested_nodes", "link")
                 if k in front and rights(front[k]) != as_list(front[k])}
         if keys:
             (brain.vault / p).write_text(set_front(texts[p], **keys), encoding="utf-8", newline="\n")
@@ -829,7 +921,7 @@ def drop_deleted_rules(brain: Brain, unsure: set[str] = frozenset()) -> list[str
 
 def drop_deleted_nodes(brain: Brain) -> list[str]:
     """A node whose page was deleted (by hand, `brain prune`, or its source with `mirror`)
-    is taken out of every page's `nodes`, `suggested_nodes` and `part_of`: its pages stay,
+    is taken out of every page's `nodes`, `suggested_nodes` and `link`: its pages stay,
     in their other nodes or in none, and get suggestions like any page in no node.
     brain.lock remembers the nodes of the last update, so a name that was never a node
     (a typo) is listed as an unknown node instead of being removed."""
@@ -845,7 +937,7 @@ def drop_deleted_nodes(brain: Brain) -> list[str]:
     changed = 0
     for p, front in fronts.items():
         keys = {k: [n for n in as_list(front[k]) if n not in deleted]
-                for k in ("nodes", "suggested_nodes", "part_of") if k in front}
+                for k in ("nodes", "suggested_nodes", "link") if k in front}
         keys = {k: v for k, v in keys.items() if v != as_list(fronts[p][k])}
         if keys:
             (brain.vault / p).write_text(set_front(texts[p], **keys), encoding="utf-8", newline="\n")
@@ -862,6 +954,7 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
     if not dry_run:
         pre += structure.apply_paths(brain)
         pre += repair_headers(brain)
+        pre += one_line(brain)
         pre += secure_private(brain)
         from brain import licences
         kept, unreadable = licences.keep_private(brain)   # published, not open access: private
@@ -897,10 +990,24 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
         for n in as_list(fronts[p].get("suggested_nodes")):
             if n in nodes:
                 suggested[n].append(p)
+    circular = []
     for name, info in nodes.items():
         for parent in info["part_of"]:
             if parent not in nodes:
                 unknown[parent].append(info["path"])
+        if name in {a for p in info["part_of"] for a in _lower_ancestry(p, nodes)}:
+            circular.append(name)
+    if circular:
+        pre.append(f"{', '.join(sorted(circular))}: nodes under each other in a circle, so none has a place. Take "
+                   f"one out of another's `nodes`, or use `link` to only connect them")
+    tops = sorted(n for n, i in nodes.items() if i["head"] and i["path"] in fronts
+                  and any(m in nodes and m != n for m in as_list(fronts[i["path"]].get("nodes"))))
+    if tops:
+        pre.append(f"{', '.join(tops)}: a main node (`head_nodes` in brain.yml) stays at the top, so its `nodes` "
+                   f"are drawn as links")
+    linked, no_page = links_of(fronts, nodes)
+    for name, users in no_page.items():
+        unknown[name] += [p for p in users if p not in unknown[name]]
     vectors = relevance.node_vectors(
         index, content, {n: (f"{i['title']} {i['description']}", members[n]) for n, i in nodes.items()})
 
@@ -935,8 +1042,7 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
     shared = set(texts) - private
     for p in content:
         text = writes.get(p, texts[p])
-        linked = _links_from(text, set(texts))
-        exclude = linked | (set() if p in private else private)
+        exclude = _links_from(text, set(texts)) | set(linked.get(p, [])) | (set() if p in private else private)
         rel = index.related(p, exclude=exclude)
         related_of[p] = [o for o, _ in rel]
         body = ""
@@ -951,6 +1057,20 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
     # Reviewed connections (knowledge/relationships.json): each page's "Knowledge connections"
     from brain import check
     connected = check.write_connections(brain, texts, titles, writes)
+
+    # `link:`: the line is shown on both pages
+    both: dict[str, set[str]] = defaultdict(set)
+    for p, others in linked.items():
+        for o in others:
+            both[p].add(o)
+            if p not in private or o in private:
+                both[o].add(p)
+    for p, text in texts.items():
+        now = writes.get(p, text)
+        new = set_block(now, "links", "## Linked to\n\n" + "\n".join(
+            f"- {_link(titles[o], o)}" for o in sorted(both[p], key=lambda o: titles[o].lower())) if p in both else "")
+        if new != now:
+            writes[p] = new
 
     def tree_count(name: str) -> int:
         return len(_tree_pages(name, nodes, members, suggested, shared, set()))
@@ -1227,7 +1347,7 @@ def _tasks_page(tasks: dict[str, list[str]]) -> str:
     heads = {
         "possible nodes": ("Possible nodes", "Groups of pages that link to each other or share many words, "
                            "and that no node holds yet. If a group is one topic, make it a node: a page "
-                           "with `node: true` and `part_of: [<node>]`, and add its name to the pages' "
+                           "with `node: true` and `nodes: [<node>]`, and add its name to the pages' "
                            "`nodes`. Leave a group that is not one topic."),
         "licence unknown": ("PDFs whose licence could not be read", "They are published as usual. If one "
                             "is a paper that is not open access, move it to the same folders under vault/private/."),
@@ -1238,7 +1358,7 @@ def _tasks_page(tasks: dict[str, list[str]]) -> str:
                        "`harvested_from: <path>` and `nodes` in its front matter, a link to the file, a "
                        "summary and key values with page references. Folders under vault/brain/ are only "
                        "for finding files: nodes come from front matter."),
-        "unknown nodes": ("Unknown nodes", "Names used in `nodes` or `part_of` that no node page has. Fix the "
+        "unknown nodes": ("Unknown nodes", "Names used in `nodes` that no node page has, or in `link` that no page has. Fix the "
                           "name, or make the node: a page in vault/brain/ with that name and `node: true`."),
         "deleted upstream": ("Deleted in the source", "Pages their wiki or repository deleted. Decide with the "
                              "person whether each is wrong (remove it) or still useful (keep it; it stays the "
@@ -1284,11 +1404,12 @@ def site_data(brain: Brain) -> dict:
                                                    "reason": str(r.get("reason") or "")})
         except ValueError:
             pass
+    linked, _unknown = links_of(fronts, nodes)
     pages = {}
     for p, text in texts.items():
         front = fronts[p]
         name = by_path.get(p)
-        mine = [n for n in as_list(front.get("nodes")) if n in nodes]
+        mine = [n for n in as_list(front.get("nodes")) if n in nodes and not name]   # a node's: `partOf`, or a link
         sugg = [n for n in as_list(front.get("suggested_nodes")) if n in nodes and n not in mine]
         if name:
             parents = nodes[name]["part_of"]
@@ -1309,7 +1430,8 @@ def site_data(brain: Brain) -> dict:
             "cluster": cluster,
             "links": sorted(sluggify(q) for q in _links_from(text, page_set) if q != p),
             "related": related,
-            "relations": relations.get(p, []),
+            "relations": relations.get(p, []) + [{"target": sluggify(q), "type": "linked", "reason": ""}
+                                                 for q in linked.get(p, [])],
             "private": p.startswith(PRIVATE + "/"),
         }
     node_slugs = {n: sluggify(i["path"]) for n, i in nodes.items()}
@@ -1334,8 +1456,11 @@ apply to any AI assistant (Claude, Copilot, Codex, Gemini, ...). Pages are Markd
   `nodes: [Alpha, methods]`.
 - Nodes are pages. The **head nodes** are listed under `head_nodes` in `brain.yml`, with a
   description of what belongs in each (`vault/brain/<name>.md`). Any other page with
-  `node: true` is a node below them, with `part_of: [<node>, ...]`. People define the head
+  `node: true` is a node below them, with `nodes: [<node>, ...]` saying what it sits under. People define the head
   nodes; nodes below them form as the brain grows.
+- `link: [<page>, ...]` connects a page or node to others with a line, without putting it
+  under them (`brain link <page> <page>`). `nodes` does the same between nodes
+  of the same rank: two head nodes, or two under the same node.
 - A page in no node is normal. It appears in the brain with no edges until it connects.
 - `suggested_nodes:` is added by `brain update` from shared words. Move a suggestion into
   `nodes` to confirm it, or delete it to reject it (it is not suggested again).
@@ -1364,7 +1489,7 @@ When asked to update the brain:
    --to <node>`); leave it in none if nothing fits yet. A page can be in several nodes.
 3. Work through `knowledge/tasks.md`:
    - **Possible nodes**: groups of connected pages no node holds. If a group is one topic,
-     make it a node: a page in `vault/brain/` with `node: true`, `part_of: [<the node(s) it
+     make it a node: a page in `vault/brain/` with `node: true`, `nodes: [<the node(s) it
      sits under>]` and a short description, and add its name to its pages' `nodes`.
    - **Files to harvest again**: the file changed since its note was written: update the
      note's summary and key values from the new file.
