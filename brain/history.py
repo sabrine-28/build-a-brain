@@ -87,21 +87,47 @@ def _git_path(brain, name):
     return p if p.is_absolute() else brain.root / p
 
 
+_staged: dict = {}      # index file -> its bytes, and what git lists in it
+
+
 def _git_state(brain):
-    directory = git(brain.root, "rev-parse", "--absolute-git-dir")
-    if directory.returncode:
-        return None
-    gitdir = Path(directory.stdout.strip())
+    # one question for all three: starting git is slow on Windows
+    asked = git(brain.root, "rev-parse", "--absolute-git-dir", "HEAD", "--symbolic-full-name", "HEAD")
+    lines = asked.stdout.splitlines()
+    if asked.returncode or len(lines) != 3:
+        directory = git(brain.root, "rev-parse", "--absolute-git-dir")
+        if directory.returncode:
+            return None
+        lines = [directory.stdout.strip(),
+                 git(brain.root, "rev-parse", "--verify", "HEAD", check=True).stdout.strip(),
+                 git(brain.root, "symbolic-ref", "-q", "HEAD").stdout.strip()]
+    gitdir, head, branch = Path(lines[0]), lines[1], lines[2]
     index = gitdir / "index"
+    data = index.read_bytes() if index.exists() else None
+    if data is None or _staged.get(str(index), (None,))[0] != data:
+        _staged[str(index)] = (data, git(brain.root, "ls-files", "--stage", "-v", "-z", check=True).stdout)
     return {
-        "head": git(brain.root, "rev-parse", "--verify", "HEAD", check=True).stdout.strip(),
-        "branch": git(brain.root, "symbolic-ref", "-q", "HEAD").stdout.strip(),
-        "staging": git(brain.root, "ls-files", "--stage", "-v", "-z", check=True).stdout,
-        "index": _blob(brain, index.read_bytes()) if index.exists() else None,
+        "head": head,
+        "branch": "" if branch == "HEAD" else branch,
+        "staging": _staged[str(index)][1],
+        "index": _blob(brain, data) if data is not None else None,
         "merge": {name: _blob(brain, p.read_bytes()) for name in
                   ("MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE")
                   if (p := gitdir / name).is_file()},
     }
+
+
+def _listed(brain):
+    """Every file and link in the vault, from the folders' own listings."""
+    todo = [(brain.vault.relative_to(brain.root).as_posix(), str(brain.vault))]
+    while todo:
+        at, folder = todo.pop()
+        with os.scandir(folder) as entries:
+            for e in entries:
+                if e.is_symlink() or e.is_file():
+                    yield f"{at}/{e.name}"
+                elif e.is_dir():
+                    todo.append((f"{at}/{e.name}", e.path))
 
 
 def snapshot(brain):
@@ -111,21 +137,22 @@ def snapshot(brain):
         names.update(filter(None, git(brain.root, "ls-files", "-z", "--cached",
                                     "--others", "--exclude-standard", check=True).stdout.split("\0")))
     if brain.vault.exists():
-        names.update(p.relative_to(brain.root).as_posix() for p in brain.vault.rglob("*")
-                     if p.is_file() or p.is_symlink())
+        names.update(_listed(brain))
     files, known, seen, folders = {}, _known(brain), {}, set()
     have = {p.name for p in (_directory(brain) / "objects").glob("*")}
     now = time.time_ns()
     for name in sorted(names):
         folder = name.rpartition("/")[0]
         p = brain.root / name
-        if folder not in folders or p.is_symlink():
-            p = _path(brain, name)
+        if folder not in folders:
+            _path(brain, name)
             folders.add(folder)
         try:
-            st = p.stat()
+            st = p.lstat()
         except (FileNotFoundError, NotADirectoryError):
             continue
+        if stat.S_ISLNK(st.st_mode):
+            _path(brain, name)       # says why it cannot be copied
         if not stat.S_ISREG(st.st_mode):
             raise BrainError(f"Cannot checkpoint non-file: {name}")
         mark = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]

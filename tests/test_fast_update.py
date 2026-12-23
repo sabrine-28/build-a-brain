@@ -105,3 +105,60 @@ def test_a_slow_command_says_where_its_time_went(monkeypatch, capsys):
     with timing.command():
         timing._spent.update({"getting the sources": 40.0, "safety copy": 2.0})
     assert "getting the sources 40s, safety copy 2s" in capsys.readouterr().out
+
+
+def _count_opens(root, monkeypatch, run):
+    opened, real = [], Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda p: opened.append(p.name) or real(p))
+    text = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda p, *a, **k: opened.append(p.name) or text(p, *a, **k))
+    run()
+    return opened
+
+
+def test_an_update_opens_an_unchanged_page_few_times(root, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    cli.main(["update"])
+    old = time.time() - 60
+    for p in (root / "vault").rglob("*.md"):
+        os.utime(p, (old, old))
+    opened = _count_opens(root, monkeypatch, lambda: cli.main(["update"]))
+    assert opened.count("One.md") <= 3
+
+
+def test_a_page_changed_right_after_it_was_read_is_read_again(tmp_path):
+    from brain.pages import read_page
+    p = tmp_path / "p.md"
+    p.write_bytes(b"one\r\ntwo")
+    assert read_page(p) == "one\ntwo" and read_page(p, raw=True) == "one\r\ntwo"
+    p.write_bytes(b"six\r\ntwo")
+    assert read_page(p) == "six\ntwo"
+    os.utime(p, (1, 1))
+    assert read_page(p) == read_page(p) == "six\ntwo"
+    p.write_bytes(b"ten\r\ntwo")
+    assert read_page(p) == "ten\ntwo"
+
+
+def test_a_colleagues_aiida_profile_is_skipped_not_an_error(root, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.delenv("AIIDA_PATH", raising=False)
+    from brain import connections
+    connections.connect_aiida(project.load(root), profile="theirs", user="Ada", groups=["g"], machine="other")
+    monkeypatch.setattr(connections, "refresh", lambda *a, **k: pytest.fail("AiiDA was started"))
+    assert cli.main(["update"]) == 0
+    assert "aiida-ada: skipped, Ada's AiiDA profile theirs is not on this computer" in capsys.readouterr().out
+    conn = project.load(root).connection("aiida-ada")
+    (tmp_path / "home/.aiida").mkdir(parents=True)
+    (tmp_path / "home/.aiida/config.json").write_text('{"profiles": {"theirs": {}}}')
+    assert connections.elsewhere(conn) is None
+
+
+def test_the_safety_copy_knows_the_branch_and_a_detached_head(root):
+    brain = project.load(root)
+    state = history._git_state(brain)
+    assert state["head"] == g(root, "rev-parse", "HEAD")
+    assert state["branch"] == g(root, "symbolic-ref", "HEAD")
+    g(root, "checkout", "-q", "--detach")
+    assert history._git_state(brain)["branch"] == ""
