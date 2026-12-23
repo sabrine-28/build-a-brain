@@ -26,8 +26,10 @@ from __future__ import annotations
 import datetime as dt
 import fnmatch
 import hashlib
+import json
 import re
 import shutil
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -100,26 +102,31 @@ def download(brain: Brain, source: dict) -> None:
         git(cache, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*", check=True)
 
 
-def download_all(brain: Brain, ids: list[str]) -> dict[str, BrainError | None]:
+def _newest(brain: Brain, source: dict) -> str:
+    return git(_cache(brain, source), "rev-parse", "-q", "--verify",
+               f"{source.get('branch') or 'HEAD'}^{{commit}}").stdout.strip()
+
+
+def download_all(brain: Brain, ids: list[str]) -> dict[str, BrainError | str]:
     """`download` for several sources at the same time: nearly all of it is waiting for the
-    server. Source id -> what went wrong, or None."""
+    server. Source id -> its newest commit ("" without the branch asked for), or what went wrong."""
     wanted = {s["id"]: s for s in brain.sources() if s["id"] in ids and s.get("url") and _is_repository(s)}
 
-    def one(source: dict) -> BrainError | None:
+    def one(source: dict) -> BrainError | str:
         try:
             download(brain, source)
         except BrainError as exc:
             return exc
-        return None
+        return _newest(brain, source)
     if not wanted:
         return {}
     with ThreadPoolExecutor(max_workers=min(8, len(wanted))) as pool:
         return dict(zip(wanted, pool.map(one, wanted.values())))
 
 
-def fetch(brain: Brain, source: dict, *, downloaded: bool = False, have: str | None = None) -> Snapshot:
+def fetch(brain: Brain, source: dict, *, downloaded: str | None = None, have: str | None = None) -> Snapshot:
     """The source's files at its newest commit (a git URL or folder), or as they are now
-    (a folder that is not a git repository). `downloaded`: `download` was just done. At the
+    (a folder that is not a git repository). `downloaded`: what `download_all` just found. At the
     commit `have`, the files are not read: the brain has them."""
     url = str(source["url"])
     local = Path(url).expanduser()
@@ -127,17 +134,26 @@ def fetch(brain: Brain, source: dict, *, downloaded: bool = False, have: str | N
         data = local.read_bytes()
         return Snapshot(f"file-{hashlib.sha1(data).hexdigest()[:12]}", {local.name: data})
     if local.is_dir() and not _is_git(local):
+        started, listing = time.time_ns(), _listing(local, source)
+        note = brain.cache / "folders" / f"{source['id']}.json"
+        if have and have == _as_noted(note, listing):
+            return Snapshot(have, {})
         files = {p.relative_to(local).as_posix(): p.read_bytes()
                  for p in sorted(local.rglob("*")) if p.is_file()}
         files = _subfolder(files, source)
         digest = hashlib.sha1(b"".join(k.encode() + v for k, v in files.items())).hexdigest()
-        return Snapshot(f"folder-{digest[:12]}", files)
+        commit = f"folder-{digest[:12]}"
+        # a file written this moment could change again without its time changing
+        if all(started - when > 3_000_000_000 for _name, _size, when in listing[1:]):
+            note.parent.mkdir(parents=True, exist_ok=True)
+            note.write_text(json.dumps({"files": listing, "commit": commit}), encoding="utf-8")
+        return Snapshot(commit, files)
 
     cache = _cache(brain, source)
-    if not downloaded:
+    if downloaded is None:
         download(brain, source)
-    ref = source.get("branch") or "HEAD"
-    commit = git(cache, "rev-parse", f"{ref}^{{commit}}").stdout.strip()
+        downloaded = _newest(brain, source)
+    ref, commit = source.get("branch") or "HEAD", downloaded
     if not commit:
         raise BrainError(f"{source['id']}: branch {ref} not found in {url}")
     if commit == have:
@@ -146,6 +162,26 @@ def fetch(brain: Brain, source: dict, *, downloaded: bool = False, have: str | N
     if files is None:
         raise BrainError(f"{source['id']}: could not read the files of {url}")
     return Snapshot(commit, _subfolder(files, source))
+
+
+def _listing(folder: Path, source: dict) -> list:
+    """What a folder holds, without opening a file: the source's `path`, then every file's
+    name, size and time."""
+    out = []
+    for p in folder.rglob("*"):
+        if p.is_file():
+            st = p.stat()
+            out.append([p.relative_to(folder).as_posix(), st.st_size, st.st_mtime_ns])
+    return [[str(folder), str(source.get("path") or ""), 0], *sorted(out)]
+
+
+def _as_noted(note: Path, listing: list) -> str | None:
+    """The version noted when the folder last looked exactly like this, or None."""
+    try:
+        held = json.loads(note.read_text(encoding="utf-8"))
+        return held["commit"] if held["files"] == listing else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def _subfolder(files: dict[str, bytes], source: dict) -> dict[str, bytes]:
@@ -647,7 +683,7 @@ class UpdateReport:
 
 
 def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = False,
-           downloaded: bool = False) -> UpdateReport:
+           downloaded: str | None = None) -> UpdateReport:
     """Pages are found by where they came from (their record in brain.lock, or their
     front matter), not by where the import first put them, so pages moved in the brain
     keep receiving the source's changes. A record holds the page's origin (`from`), the

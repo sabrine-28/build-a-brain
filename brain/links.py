@@ -10,6 +10,7 @@ GitLab also matches page names case-insensitively and turns spaces into hyphens.
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass
 from posixpath import normpath
@@ -54,6 +55,11 @@ def _inside(i: int, ranges: list[tuple[int, int]]) -> bool:
 
 def find_targets(text: str) -> list[Target]:
     """Destinations of inline links and images, `[text](dest "title")`, outside code."""
+    return list(_targets(text))
+
+
+@functools.lru_cache(maxsize=4096)      # an update looks at the same text for several reasons
+def _targets(text: str) -> tuple[Target, ...]:
     mask = code_mask(text)
     targets: list[Target] = []
     i = text.find("](")
@@ -65,7 +71,7 @@ def find_targets(text: str) -> list[Target]:
                 a, b = span
                 targets.append(Target(a, b, text[a:b]))
         i = text.find("](", start)
-    return targets
+    return tuple(targets)
 
 
 def _parse_destination(text: str, i: int) -> tuple[int, int] | None:

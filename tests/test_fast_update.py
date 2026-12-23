@@ -109,9 +109,9 @@ def test_a_slow_command_says_where_its_time_went(monkeypatch, capsys):
 
 def _count_opens(root, monkeypatch, run):
     opened, real = [], Path.read_bytes
-    monkeypatch.setattr(Path, "read_bytes", lambda p: opened.append(p.name) or real(p))
+    monkeypatch.setattr(Path, "read_bytes", lambda p: opened.append(str(p)) or real(p))
     text = Path.read_text
-    monkeypatch.setattr(Path, "read_text", lambda p, *a, **k: opened.append(p.name) or text(p, *a, **k))
+    monkeypatch.setattr(Path, "read_text", lambda p, *a, **k: opened.append(str(p)) or text(p, *a, **k))
     run()
     return opened
 
@@ -123,7 +123,7 @@ def test_an_update_opens_an_unchanged_page_few_times(root, monkeypatch, capsys):
     for p in (root / "vault").rglob("*.md"):
         os.utime(p, (old, old))
     opened = _count_opens(root, monkeypatch, lambda: cli.main(["update"]))
-    assert opened.count("One.md") <= 3
+    assert opened.count(str(root / "vault/brain/One.md")) <= 2   # the safety copy and the update
 
 
 def test_a_page_changed_right_after_it_was_read_is_read_again(tmp_path):
@@ -162,3 +162,47 @@ def test_the_safety_copy_knows_the_branch_and_a_detached_head(root):
     assert state["branch"] == g(root, "symbolic-ref", "HEAD")
     g(root, "checkout", "-q", "--detach")
     assert history._git_state(brain)["branch"] == ""
+
+
+def test_an_unchanged_folder_source_is_not_read_again(root, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    page_ = folder / "plain-page.md"
+    page_.write_text("# Plain\n\nfirst\n")
+    old = time.time() - 60
+    os.utime(page_, (old, old))
+    sources.add(project.load(root), str(folder), node="materials")
+    cli.main(["update"])
+    opened = _count_opens(root, monkeypatch, lambda: cli.main(["update"]))
+    assert str(page_) not in opened
+    page_.write_text("# Plain\n\nother\n")            # the same length
+    cli.main(["update"])
+    assert any("other" in p.read_text() for p in (root / "vault/brain").glob("*.md"))
+    page_.write_text("# Plain\n\nthird\n")            # again, right after
+    cli.main(["update"])
+    assert any("third" in p.read_text() for p in (root / "vault/brain").glob("*.md"))
+    (folder / "plain-page.md").unlink()
+    (folder / "next.md").write_text("# Next\n\ntext\n")
+    cli.main(["update"])
+    assert "up to date" not in [line for line in capsys.readouterr().out.splitlines() if "plain" in line][-1]
+
+
+def test_a_deleted_imported_page_does_not_make_every_update_open_all_pages(root, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    next(p for p in (root / "vault/brain").glob("*.md") if "w1" in p.name.lower()).unlink()
+    cli.main(["update"])
+    old = time.time() - 60
+    for p in (root / "vault").rglob("*.md"):
+        os.utime(p, (old, old))
+    opened = _count_opens(root, monkeypatch, lambda: cli.main(["update"]))
+    assert opened.count(str(root / "vault/brain/One.md")) <= 2   # the safety copy and the update
+
+
+def test_a_branch_that_is_not_there_is_reported(root, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    brain = project.load(root)
+    brain.config["sources"][0]["branch"] = "nowhere"
+    brain.save_config()
+    assert cli.main(["update"]) == 1
+    assert "branch nowhere not found" in capsys.readouterr().out
