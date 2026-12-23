@@ -88,12 +88,40 @@ def _update(args) -> int:
         for line in structure.refresh(project.load(args.root), dry_run=args.dry_run, silent=args.silent):
             print(line)
     from brain import flat
+    if not args.new_only and not args.dry_run and flat.is_flat(project.load(args.root)):
+        _ask_unlink(args)
     b = project.load(args.root)
     if structure.head_nodes(b) and not flat.is_flat(b):
         print("\nThis brain is organised by folders (vault/nodes/...). Brains are now flat: every page "
               "in vault/brain/, in nodes by its front matter. Convert it once with `brain flatten --dry-run`, "
               "then `brain flatten` (`brain undo` reverts it).")
     return 1 if failed else 0
+
+
+def _ask_unlink(args) -> None:
+    """Pages people deleted that other pages still link to: the links become plain text if
+    someone at the terminal says so (No by default), else they are listed."""
+    from brain import deadlinks
+    gone = deadlinks.deleted(project.load(args.root))
+    if not gone:
+        return
+    print("\nDeleted pages that are still linked (`brain check` stops the site on them). If you renamed one, "
+          "replace its old name in the links instead:")
+    chosen = set()
+    for page, by in gone.items():
+        print(f"  {page}, linked from {', '.join(by[:5])}" + (f" and {len(by) - 5} more" if len(by) > 5 else ""))
+        if not sys.stdin.isatty():
+            continue
+        try:
+            answer = input(f"  Turn the links to {page} into plain text? [y/N] ").strip().lower()
+        except EOFError:
+            answer = ""
+        if answer in ("y", "yes"):
+            chosen.add(page)
+    if chosen:
+        print(deadlinks.unlink(project.load(args.root), chosen))
+    elif not sys.stdin.isatty():
+        print("Run `brain update` at a terminal to turn these links into plain text.")
 
 
 def _ask_prune(args, newly_gone: list[str]) -> None:

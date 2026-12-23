@@ -47,6 +47,7 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bo
         from brain import licences
         kept, _unreadable = licences.keep_private(brain)  # nor published papers that are not open access
         out += [] if silent else kept
+    _names_as_on_disk(root)
     git(root, "add", "-A", check=True)
     _exclude_datasets_manifest(brain)
     leaked = [f for f in git(root, "diff", "--cached", "--name-only").stdout.split("\n")
@@ -88,6 +89,22 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bo
                          f"{(push.stderr or push.stdout).strip()}")
     ahead = "pushed" if out else "nothing to share; already up to date"
     return out + [ahead]
+
+
+def _names_as_on_disk(root) -> None:
+    """On Windows and macOS git does not notice that only the capitals of a file's name
+    changed, and keeps sharing the old name: the site, built on Linux, then misses the page.
+    Forget such names, so that `git add` takes the file's own."""
+    listed: dict = {}
+    for f in git(root, "ls-files", "-z", "--", f"{project.VAULT}/").stdout.split("\0"):
+        if not f:
+            continue
+        folder, _, name = f.rpartition("/")
+        if folder not in listed:
+            path = root / folder
+            listed[folder] = {p.name for p in path.iterdir()} if path.is_dir() else set()
+        if name not in listed[folder] and name.lower() in {n.lower() for n in listed[folder]}:
+            git(root, "rm", "--quiet", "--cached", "--", f":(top,literal){f}", check=True)
 
 
 def merging(root) -> bool:
