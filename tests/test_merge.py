@@ -712,3 +712,93 @@ def test_a_page_renamed_in_the_host_does_not_come_back(fork):
     assert not (a / "vault/brain/Setup.md").exists() and not (a / "vault/brain/Own.md").exists()
     assert "(brain/Ours.md)" in read(a, "brain/New.md") and "(brain/Installing.md)" in read(a, "brain/New.md")
     assert check(project.load(a))[0] == []
+
+
+# ------------------------------------------------------------------ nodes removed after a merge
+
+
+def edit_config(root, change):
+    brain = project.load(root)
+    change(brain.config)
+    brain.save_config()
+
+
+def update(root):
+    out = []
+    for s in project.load(root).sources():
+        out += sources.update(project.load(root), s["id"]).lines()
+    return "\n".join(out + structure.refresh(project.load(root)))
+
+
+@pytest.fixture
+def ruled(tmp_path):
+    """A brain merged with one whose imported wiki is filed into nodes by `place` and `node`."""
+    wiki = make_wiki(tmp_path / "w.wiki", {"Setup.md": "Setup text.\n", "Use.md": "Use text.\n", "Other.md": "Other text.\n"})
+    a = make(tmp_path / "a", "A", {"work": "all"}, {})
+    b = make(tmp_path / "b", "B", {"junk": "unwanted", "tools": "t"}, {"brain/In.md": page("In", "Inside.", nodes=["junk"])})
+    sources.add(project.load(b), str(wiki), node="junk")
+    edit_config(b, lambda c: c["sources"][0].update(place={"Setup": "junk/deep", "Use": "tools/one"}))
+    structure.refresh(project.load(b))
+    for root in (a, b):
+        save(root)
+    merge.merge(str(a), str(b), str(a))
+    save(a)
+    return a, b
+
+
+def remove_junk(a):
+    edit_config(a, lambda c: c.update(head_nodes=[n for n in c["head_nodes"] if structure.parse_node(n)["name"] != "junk"]))
+    (a / "vault/brain/junk.md").unlink()
+
+
+def test_a_deleted_node_does_not_come_back(ruled):
+    a, b = ruled
+    remove_junk(a)
+    out = update(a)
+    assert "junk" in out and "brain.yml" in out
+    for _ in range(3):
+        assert not (a / "vault/brain/junk.md").exists()
+        source = project.load(a).sources()[0]
+        assert source["place"] == {"Setup": "deep", "Use": "tools/one"} and "node" not in source
+        assert front(a, "brain/Setup.md")["nodes"] == ["deep"]
+        assert "junk" not in str([front(a, f"brain/{n}.md") for n in ("In", "Other", "deep")])
+        update(a)
+    save(a)
+    merge.merge(str(a), str(b), str(a))                      # nor with the next merge
+    update(a)
+    assert not (a / "vault/brain/junk.md").exists()
+    assert "junk" not in [n["name"] for n in structure.head_nodes(project.load(a))]
+    assert "junk" not in str(front(a, "brain/In.md"))
+
+
+def test_a_deleted_node_leaves_its_pages_in_the_node_above(ruled):
+    a, _ = ruled
+    (a / "vault/brain/one.md").unlink()
+    update(a)
+    update(a)
+    assert not (a / "vault/brain/one.md").exists()
+    assert front(a, "brain/Use.md")["nodes"] == ["tools"]
+
+
+def test_a_node_still_in_head_nodes_says_why_it_is_back(ruled):
+    a, _ = ruled
+    (a / "vault/brain/junk.md").unlink()
+    out = update(a)
+    assert (a / "vault/brain/junk.md").exists() and "head_nodes" in out
+
+
+@pytest.mark.parametrize("retitle", [False, True])
+def test_empty_nodes_renamed_together(ruled, retitle):
+    a, _ = ruled
+    for old, new in (("deep", "deeper"), ("one", "first")):
+        path = a / f"vault/brain/{new}.md"
+        (a / f"vault/brain/{old}.md").rename(path)
+        if retitle:
+            path.write_text(set_front(path.read_text(), title=new))
+    out = update(a)
+    if retitle:                                               # nothing tells which is which
+        assert "deep" in out and "one at a time" in out
+        assert front(a, "brain/Setup.md")["nodes"] == ["deep"] and front(a, "brain/Use.md")["nodes"] == ["one"]
+    else:
+        assert not (a / "vault/brain/deep.md").exists() and not (a / "vault/brain/one.md").exists()
+        assert front(a, "brain/Setup.md")["nodes"] == ["deeper"] and front(a, "brain/Use.md")["nodes"] == ["first"]

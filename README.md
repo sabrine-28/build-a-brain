@@ -519,7 +519,7 @@ pages have titles; CI runs it before building the site, so a broken brain is not
 |---|---|
 | You rename a page by hand (in Obsidian or the file explorer), then run `brain update` | Links to it in every page, its record in `brain.lock` (so updates from its source still reach it), reviewed connections, and a redirect from the old name. `brain update` recognises the page by its text; a page renamed and edited in the same go looks like a new page, and links to its old name need fixing by hand |
 | You rename a node's page by hand, a head node's included | All of the above, plus every page's `nodes:` and `part_of:`, the head node's name in `brain.yml`, and `node:`/`place:` rules |
-| You delete a node's page | The next `brain update` takes the node out of its pages' `nodes:` and `part_of:`; they keep their other nodes, or get suggestions |
+| You delete a node's page | The next `brain update` takes the node out of its pages' `nodes:` and `part_of:`, and out of the sources' `place:` and `node:` in `brain.yml` (a head node: remove it from `head_nodes:` too); they keep their other nodes, or get suggestions |
 | The source renames a page | The brain's copy follows (no duplicate); it keeps its name and nodes here |
 | The source deletes a page | It is kept and listed; `brain update` asks whether to remove it (No by default) |
 

@@ -743,8 +743,15 @@ def _config(host: Brain, p: Plan) -> None:
     config, theirs = host.config, p.other.config
     heads = {n["name"]: n for n in structure.head_nodes(host)}
     below = set(_nodes(host)) - set(heads)
+    # Nodes the host deleted: the refresh after the merge takes them out of what comes in
+    here = _nodes(host)
+    dropped = {p.nodes[name] for name, info in _nodes(p.other).items() if p.nodes.get(name) not in here
+               and info["path"] in p.files and info["path"] not in p.copy}
+    host.lock["nodes"] = sorted({*(host.lock.get("nodes") or []), *dropped})
     for n in structure.head_nodes(p.other):
         n["name"] = p.nodes.get(n["name"], n["name"])
+        if n["name"] in dropped:
+            continue
         if n["name"] in heads:
             mine = heads[n["name"]]
             if n["description"].lower() not in mine["description"].lower():
