@@ -351,7 +351,7 @@ for `--repo`.
 | Bring in what changed in the sources | `brain update`, then `brain sync` |
 | Add another wiki, repository or folder | `brain add <url or folder> --label "..."` (`--node <node>` puts all its pages in that node), then `brain sync` |
 | Put pages in a node | `brain move <page>... --to <node>` (names or patterns such as `"Results-*"`; `--add-node <node>` adds a node and keeps the ones they are in), or add `nodes: [<node>]` to a page's front matter; or confirm a `suggested_nodes` |
-| Make a new node | A page with `node: true` and `part_of: [<node>]`, or let your AI assistant make one from "Possible nodes" in `knowledge/tasks.md` |
+| Make a new node | A page with `node: true` and `nodes: [<node>]`, or let your AI assistant make one from "Possible nodes" in `knowledge/tasks.md` |
 | Add a head node | Add it under `head_nodes:` in `brain.yml` (or `brain build --configure --head-node "name: description"`), then `brain update` |
 | Rename a page | Rename the file (in Obsidian or the file explorer), then `brain update`: links to it, its updates from its source, connections and, for a node, every page's nodes follow |
 | Keep a note to yourself | Give it `private: true`: it stays on your computer, linked to the brain; `brain share <note>` publishes it |
@@ -442,7 +442,7 @@ when it makes a "Possible node" a node):
 ---
 title: Project Alpha
 node: true                  # this page is a node
-part_of: [projects]         # it sits under Projects
+nodes: [projects]           # it sits under Projects
 description: Project Alpha: its plan, the measurements so far and what they show
 ---
 
@@ -470,11 +470,20 @@ Variations:
 | You want | Front matter |
 |---|---|
 | A page in several nodes | `nodes: [Alpha, methods]` |
-| A node under several nodes (e.g. Imaging, under methods and tools) | `node: true` and `part_of: [methods, tools]` |
+| A node under several nodes (e.g. Imaging, under methods and tools) | `node: true` and `nodes: [methods, tools]` |
+| Two pages or nodes connected, neither under the other | `link: [Beta]` in one of them, or `brain link Alpha Beta` |
 | A page in no node yet | leave `nodes:` out: it still shows in the brain, and `brain update` may add `suggested_nodes: [Alpha]` |
 | Confirm a suggestion | move it from `suggested_nodes:` to `nodes:` |
 | Reject a suggestion | delete it from `suggested_nodes:`: it is not suggested again |
 | Keep a page to yourself | `private: true` (see below) |
+
+**`nodes:` or `link:`?** `nodes:` puts a page, or a smaller node, under a node. `link:`
+only draws a line: nothing moves, and both pages list the other under **Linked to**. Names
+are file names without `.md`.
+
+Nodes of the same rank cannot sit under each other, so `nodes:` links them instead: two head
+nodes, or two nodes under the same node. A page still using `part_of:` (what older versions
+used for a node's place) is changed to `nodes:` by `brain update`.
 
 **Pages in no node are normal.** They appear in the brain, with no lines, until they
 connect to something. `brain update`:
@@ -491,7 +500,7 @@ connect to something. `brain update`:
 On the site, nothing looks different: the explorer shows each node as a folder (a page
 in two nodes is in both), breadcrumbs follow a page's first node, and the home graph
 groups pages by head node. Pages in no node float in the middle. Suggested lines (related
-pages, suggested nodes) are dashed; links, reviewed connections
+pages, suggested nodes) are dashed; links (in the text or `link:`), reviewed connections
 (`knowledge/relationships.json`) and confirmed nodes are solid. `graph: {links: false}`
 in `brain.yml` draws only reviewed connections and nodes.
 
@@ -518,8 +527,8 @@ pages have titles; CI runs it before building the site, so a broken brain is not
 | What happens | What follows |
 |---|---|
 | You rename a page by hand (in Obsidian or the file explorer), then run `brain update` | Links to it in every page, its record in `brain.lock` (so updates from its source still reach it), reviewed connections, and a redirect from the old name. `brain update` recognises the page by its text; a page renamed and edited in the same go looks like a new page, and links to its old name need fixing by hand |
-| You rename a node's page by hand, a head node's included | All of the above, plus every page's `nodes:` and `part_of:`, the head node's name in `brain.yml`, and `node:`/`place:` rules |
-| You delete a node's page | The next `brain update` takes the node out of its pages' `nodes:` and `part_of:`, and out of the sources' `place:` and `node:` in `brain.yml` (a head node: remove it from `head_nodes:` too); they keep their other nodes, or get suggestions |
+| You rename a node's page by hand, a head node's included | All of the above, plus every page's `nodes:` and `link:`, the head node's name in `brain.yml`, and `node:`/`place:` rules |
+| You delete a node's page | The next `brain update` takes the node out of its pages' `nodes:` and `link:`, and out of the sources' `place:` and `node:` in `brain.yml` (a head node: remove it from `head_nodes:` too); they keep their other nodes, or get suggestions |
 | The source renames a page | The brain's copy follows (no duplicate); it keeps its name and nodes here |
 | The source deletes a page | It is kept and listed; `brain update` asks whether to remove it (No by default) |
 
@@ -963,7 +972,8 @@ there since the last merge is kept beside the host's older copy.
 | `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it, `--exclude` for pages not to import) and links it from its parent folder's page or the home page (`--no-link` skips that). Changes no existing page except adding that link |
 | `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |
 | `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
-| `brain move <page>... --to <node>`, `--add-node <node>` or `--none` `[--dry-run]` | Flat brain: puts pages (names, or patterns such as `"Convergence-*"`) in that node (`--to` again for several), replacing the nodes they are in; `--add-node <node>` instead adds a node and keeps the ones they are in, `--none` takes them out of all. For a node's page, the nodes it sits under (`part_of:`); a node cannot go under itself. Nothing moves on disk |
+| `brain move <page>... --to <node>`, `--add-node <node>` or `--none` `[--dry-run]` | Flat brain: puts pages (names, or patterns such as `"Convergence-*"`) in that node (`--to` again for several), replacing the nodes they are in; `--add-node <node>` instead adds a node and keeps the ones they are in, `--none` takes them out of all. For a node's page, the nodes it sits under (also `nodes:`); a node cannot go under itself. Nothing moves on disk |
+| `brain link <page> <page>... [--remove]` | Flat brain: connects a page or node to others with a line, without putting it under them; `--remove` takes it away |
 | `brain move <path> <dest> [--dry-run]` (folder brain) | Moves or renames a page, file or folder in `vault/`: into `dest` if it is an existing folder (or ends with `/`), else to that new path. Rewrites links to it in every page (and its own relative links), keeps its record in `brain.lock` so `brain update` still refreshes it, updates `knowledge/relationships.json` if there is one, and keeps the old path as a redirect in `brain.lock`. Undo with `brain undo` |
 | `brain add <url or folder> --node <node> [--mirror]` | Imports with every page in that node (a flat brain; in a folder brain, into `vault/nodes/<node>/<folder>/`); `--mirror` makes the source always win (see below) |
 | `brain prune [<id>] [--dry-run]` | Removes pages deleted in their source that were not edited here, are not linked from other pages and have no typed connections; lists the rest and why. Undo with `brain undo` |
