@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 from brain import (build, connections, gitsync, history, merge, moves, project, remote, runner, settings,
-                   site, sources, structure, upstream)
+                   site, sources, structure, timing, upstream)
 from brain.init import init
 from brain.project import BrainError
 
@@ -64,11 +64,16 @@ def _update(args) -> int:
         return 0
     failed = 0
     newly_gone: list[str] = []
+    with timing.step("getting the sources"):
+        got = sources.download_all(brain, ids)
     for sid in ids:
         try:
             if brain.source(sid):
+                if got.get(sid):
+                    raise got[sid]
                 before = {rel for _s, rel, _r in upstream.gone_pages(project.load(args.root), sid)}
-                report = sources.update(brain, sid, new_only=args.new_only, dry_run=args.dry_run)
+                report = sources.update(brain, sid, new_only=args.new_only, dry_run=args.dry_run,
+                                        downloaded=sid in got)
                 print("\n".join(report.lines()) + (" (dry run)" if args.dry_run else ""))
                 newly_gone += [rel for rel in report.gone_upstream
                                if rel not in before and rel not in report.removed]
@@ -76,7 +81,8 @@ def _update(args) -> int:
                 if args.dry_run:
                     print(f"{sid}: would refresh from AiiDA (dry run)")
                 else:
-                    print(connections.refresh(brain, brain.connection(sid)))
+                    with timing.step("AiiDA"):
+                        print(connections.refresh(brain, brain.connection(sid)))
             else:
                 raise BrainError(f"no source or connection `{sid}` (see `brain status`)")
         except BrainError as exc:
@@ -85,7 +91,9 @@ def _update(args) -> int:
     if newly_gone and not args.dry_run:
         _ask_prune(args, newly_gone)
     if not args.new_only:
-        for line in structure.refresh(project.load(args.root), dry_run=args.dry_run, silent=args.silent):
+        with timing.step("pages, links and nodes"):
+            lines = structure.refresh(project.load(args.root), dry_run=args.dry_run, silent=args.silent)
+        for line in lines:
             print(line)
     from brain import flat
     if not args.new_only and not args.dry_run and flat.is_flat(project.load(args.root)):

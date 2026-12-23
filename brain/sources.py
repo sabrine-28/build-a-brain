@@ -28,6 +28,7 @@ import fnmatch
 import hashlib
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -78,9 +79,48 @@ def default_folder(url: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "source"
 
 
-def fetch(brain: Brain, source: dict) -> Snapshot:
+def _cache(brain: Brain, source: dict) -> Path:
+    return brain.cache / "sources" / source["id"]
+
+
+def _is_repository(source: dict) -> bool:
+    local = Path(str(source["url"])).expanduser()
+    return not local.is_file() and (not local.is_dir() or _is_git(local))
+
+
+def download(brain: Brain, source: dict) -> None:
+    """Bring the copy of a source's repository in .brain/ up to date."""
+    url, cache = str(source["url"]), _cache(brain, source)
+    local = Path(url).expanduser()
+    if not (cache / "HEAD").is_file():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        git(cache.parent, "clone", "--bare", "--quiet", str(local.resolve()) if local.is_dir() else url,
+            cache.name, check=True)
+    else:
+        git(cache, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*", check=True)
+
+
+def download_all(brain: Brain, ids: list[str]) -> dict[str, BrainError | None]:
+    """`download` for several sources at the same time: nearly all of it is waiting for the
+    server. Source id -> what went wrong, or None."""
+    wanted = {s["id"]: s for s in brain.sources() if s["id"] in ids and s.get("url") and _is_repository(s)}
+
+    def one(source: dict) -> BrainError | None:
+        try:
+            download(brain, source)
+        except BrainError as exc:
+            return exc
+        return None
+    if not wanted:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(8, len(wanted))) as pool:
+        return dict(zip(wanted, pool.map(one, wanted.values())))
+
+
+def fetch(brain: Brain, source: dict, *, downloaded: bool = False, have: str | None = None) -> Snapshot:
     """The source's files at its newest commit (a git URL or folder), or as they are now
-    (a folder that is not a git repository)."""
+    (a folder that is not a git repository). `downloaded`: `download` was just done. At the
+    commit `have`, the files are not read: the brain has them."""
     url = str(source["url"])
     local = Path(url).expanduser()
     if local.is_file():
@@ -93,17 +133,15 @@ def fetch(brain: Brain, source: dict) -> Snapshot:
         digest = hashlib.sha1(b"".join(k.encode() + v for k, v in files.items())).hexdigest()
         return Snapshot(f"folder-{digest[:12]}", files)
 
-    cache = brain.cache / "sources" / source["id"]
-    if not (cache / "HEAD").is_file():
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        git(cache.parent, "clone", "--bare", "--quiet", str(local.resolve()) if local.is_dir() else url,
-            cache.name, check=True)
-    else:
-        git(cache, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*", check=True)
+    cache = _cache(brain, source)
+    if not downloaded:
+        download(brain, source)
     ref = source.get("branch") or "HEAD"
     commit = git(cache, "rev-parse", f"{ref}^{{commit}}").stdout.strip()
     if not commit:
         raise BrainError(f"{source['id']}: branch {ref} not found in {url}")
+    if commit == have:
+        return Snapshot(commit, {})
     files = read_tree(cache, commit)
     if files is None:
         raise BrainError(f"{source['id']}: could not read the files of {url}")
@@ -608,7 +646,8 @@ class UpdateReport:
         return out
 
 
-def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = False) -> UpdateReport:
+def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = False,
+           downloaded: bool = False) -> UpdateReport:
     """Pages are found by where they came from (their record in brain.lock, or their
     front matter), not by where the import first put them, so pages moved in the brain
     keep receiving the source's changes. A record holds the page's origin (`from`), the
@@ -626,12 +665,12 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
     if dry_run:
         files = {k: dict(v) for k, v in files.items()}  # adoptions below are not saved
     report.found_moved = moves.adopt_moved(brain, sid, files)
-    snapshot = fetch(brain, source)
-    report.new = snapshot.commit
     exclude_now = sorted(str(e) for e in source.get("exclude") or [])
     # `mirror` turned on since: what was kept because it was edited here follows the source now
-    if snapshot.commit == state.get("commit") and state.get("exclude") == exclude_now \
-            and (not mirror or state.get("mirror")):
+    same_rules = state.get("exclude") == exclude_now and (not mirror or state.get("mirror"))
+    snapshot = fetch(brain, source, downloaded=downloaded, have=state.get("commit") if same_rules else None)
+    report.new = snapshot.commit
+    if snapshot.commit == state.get("commit") and same_rules:
         if report.found_moved and not dry_run:
             brain.save_lock()
         return report
