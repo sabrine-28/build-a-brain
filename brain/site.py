@@ -367,7 +367,7 @@ def prepare(brain: Brain, src: Path) -> Path:
         config = config.replace('ignorePatterns: ["private"', 'ignorePatterns: [".trash", "private"')
     (dest / "quartz.config.ts").write_text(config, encoding="utf-8", newline="\n")
 
-    _fit_layout(brain, dest)
+    _write(dest / "quartz.layout.ts", _fitted_layout(brain, dest))
 
     db = structure.database_dir(brain)
     if db != "datasets":
@@ -385,12 +385,23 @@ def prepare(brain: Brain, src: Path) -> Path:
                 _note(f"the Database dashboard's folder ({rel})")
                 continue
             path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
-    (dest / PAGE_DATA).write_text(_page_data(brain), encoding="utf-8")
+    _write(dest / PAGE_DATA, _page_data(brain))
     return dest
 
 
-def _fit_layout(brain: Brain, dest: Path) -> None:
-    """The top bar's tabs and the search suggestions, in the build folder's layout."""
+def _write(path: Path, text: str) -> None:
+    """In one step, so that a program watching the file sees one change and never half a file."""
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(text, encoding="utf-8", newline="\n")
+    try:
+        os.replace(temp, path)
+    except PermissionError:      # Windows, while the file is being read
+        path.write_text(text, encoding="utf-8", newline="\n")
+        temp.unlink(missing_ok=True)
+
+
+def _fitted_layout(brain: Brain, dest: Path) -> str:
+    """The build folder's layout with the top bar's tabs and the search suggestions of this brain."""
     layout = (dest / "quartz.layout.ts").read_text(encoding="utf-8")
     tabs = ",\n".join(f"    {{ label: {json.dumps(t['label'])}, slug: {json.dumps(t['slug'])}, "
                       f"match: {json.dumps(t['match'])}"
@@ -404,7 +415,7 @@ def _fit_layout(brain: Brain, dest: Path) -> None:
                         layout, count=1)
     if n != 1:
         _note("the search suggestions")
-    (dest / "quartz.layout.ts").write_text(layout, encoding="utf-8", newline="\n")
+    return layout
 
 
 def _page_data(brain: Brain) -> str:
@@ -449,14 +460,20 @@ def _written(brain: Brain) -> dict:
 
 
 def refresh_data(brain: Brain, dest: Path) -> bool:
-    """Write the page data again if it changed. Quartz reads it once per full build, and does
-    a full build (and reloads the browser) when one of its own files changes: the layout."""
+    """Write the page data again if it changed: Quartz writes the pages again from what it has
+    parsed, and reloads the browser. What the layout holds (the tabs, the head nodes' names and
+    order) needs a full build, which Quartz does when the layout file changes."""
     data = _page_data(brain)
-    path = dest / PAGE_DATA
-    if data == path.read_text(encoding="utf-8"):
+    path, layout = dest / PAGE_DATA, dest / "quartz.layout.ts"
+    before = path.read_text(encoding="utf-8")
+    fitted = _fitted_layout(brain, dest)
+    if data == before and fitted == layout.read_text(encoding="utf-8"):
         return False
-    path.write_text(data, encoding="utf-8")
-    _fit_layout(brain, dest)
+    old, new = json.loads(before), json.loads(data)
+    if data != before:
+        _write(path, data)
+    if fitted != layout.read_text(encoding="utf-8") or any(old.get(k) != new.get(k) for k in new if k != "flat"):
+        _write(layout, fitted)
     return True
 
 

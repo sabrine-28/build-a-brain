@@ -32,7 +32,8 @@ def test_only_a_change_of_nodes_builds_again(served):
     assert not site.refresh_data(project.load(root), dest) and layout.stat().st_mtime_ns == before
     text = layout.read_text()
     path.write_text(page("Test", "t", nodes=["Iron"]))
-    assert site.refresh_data(project.load(root), dest) and layout.stat().st_mtime_ns != before
+    assert site.refresh_data(project.load(root), dest)
+    assert layout.stat().st_mtime_ns == before       # no full build: the pages are only written again
     assert data(dest)["flat"]["pages"]["brain/Test"]["nodes"] == ["Iron"] and layout.read_text() == text
 
 
@@ -69,3 +70,14 @@ def test_follows_renames_and_brain_yml_and_survives_a_mistake(served, monkeypatc
         stop.set()
         thread.join(5)
     assert not thread.is_alive()
+
+
+def test_a_change_of_head_nodes_is_a_full_build(served):
+    root, dest = served
+    layout = dest / "quartz.layout.ts"
+    before = layout.stat().st_mtime_ns
+    brain = project.load(root)
+    brain.config["head_nodes"] = brain.config["head_nodes"][:1]
+    brain.save_config()
+    assert site.refresh_data(project.load(root), dest) and layout.stat().st_mtime_ns != before
+    assert not list(dest.glob("*.tmp"))

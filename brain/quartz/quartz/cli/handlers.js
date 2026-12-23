@@ -476,11 +476,17 @@ export async function handleBuild(argv) {
       "**/*.scss",
       "package.json",
     ])
+    // one save can be reported more than once (Windows): one build for all of them
+    let soon
+    const buildSoon = () => {
+      clearTimeout(soon)
+      soon = setTimeout(() => build(clientRefresh), 300)
+    }
     chokidar
       .watch(paths, { ignoreInitial: true })
-      .on("add", () => build(clientRefresh))
-      .on("change", () => build(clientRefresh))
-      .on("unlink", () => build(clientRefresh))
+      .on("add", buildSoon)
+      .on("change", buildSoon)
+      .on("unlink", buildSoon)
 
     console.log(styleText("gray", "hint: exit with ctrl+c"))
   }
