@@ -20,7 +20,9 @@ from __future__ import annotations
 import fnmatch
 import importlib
 import json
+import os
 import re
+import socket
 from pathlib import Path
 
 from brain.project import Brain, BrainError
@@ -85,6 +87,24 @@ def add_targets(conn: dict, targets: list[str]) -> list[str]:
             added.append(t)
     check_exporter(shared, conn.get("exporter"), conn.get("id", "connection"), conn.get("machine"))
     return added
+
+
+def elsewhere(conn: dict) -> str | None:
+    """Why this connection is not refreshed here, or None: a shared brain lists everyone's
+    AiiDA profiles, and each is on its owner's computer. Asked without starting AiiDA."""
+    if conn.get("kind") != "aiida" or conn.get("machine") == socket.gethostname() or os.environ.get("AIIDA_PATH"):
+        return None
+    config = Path.home() / ".aiida" / "config.json"
+    try:
+        here = json.loads(config.read_text(encoding="utf-8")).get("profiles") or {}
+    except FileNotFoundError:
+        here = {}
+    except (OSError, ValueError, AttributeError):
+        return None
+    if conn.get("profile") in here:
+        return None
+    return (f"{conn['id']}: skipped, {conn.get('user')}'s AiiDA profile {conn.get('profile')} is not on this "
+            f"computer. They update it on theirs, and `brain sync` brings the results")
 
 
 def refresh(brain: Brain, conn: dict, collect=None) -> str:
@@ -175,7 +195,6 @@ def check_exporter(targets: list[str], exporter: str | None, cid: str,
                    machine: str | None = None) -> None:
     """The built-in export reads groups only: refuse a folder it could not find runs in.
     Only for a connection on this machine: the tools installed elsewhere are not known here."""
-    import socket
     if machine and machine != socket.gethostname():
         return
     folders = [t.partition(":")[2] for t in targets if t.startswith("dir:")]

@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 
 from brain import moves
 from brain.links import Target, find_targets, is_external, split_anchor
-from brain.pages import content_sha, split_front_matter, unedited
+from brain.pages import content_sha, read_page, split_front_matter, unedited
 from brain.project import Brain, git
 
 _CLOSE = re.compile(r""">?[ \t]*(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\))?[ \t]*\)""")
@@ -61,7 +61,7 @@ def _without_link(text: str, t: Target) -> str:
 def _pages(brain: Brain):
     """(path in the vault, text) of every page."""
     for page in sorted(f for f in moves._files(brain) if f.endswith(".md")):
-        yield page, (brain.vault / page).read_bytes().decode("utf-8", errors="replace")
+        yield page, read_page(brain.vault / page, raw=True)
 
 
 def _save(brain: Brain, records: dict, page: str, text: str) -> None:

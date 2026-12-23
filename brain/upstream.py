@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 
 from brain.links import find_targets, is_external, split_anchor
-from brain.pages import GENERATED_RE, split_front_matter, unedited
+from brain.pages import GENERATED_RE, read_page, split_front_matter, unedited
 from brain.project import Brain, BrainError, git
 
 
@@ -85,7 +85,7 @@ def inbound(brain: Brain) -> dict[str, set[str]]:
     all_files = _files(brain)
     out: dict[str, set[str]] = {}
     for page in (f for f in all_files if f.endswith(".md")):
-        text = GENERATED_RE.sub("\n", (brain.vault / page).read_text(encoding="utf-8", errors="replace"))
+        text = GENERATED_RE.sub("\n", read_page(brain.vault / page))
         for t in find_targets(text):
             if is_external(t.dest) or t.dest.startswith("#"):
                 continue

@@ -43,7 +43,7 @@ from collections import Counter, defaultdict
 
 from brain import relevance
 from brain.links import find_targets, is_external, split_anchor
-from brain.pages import GENERATED_RE, join_headers, set_block, set_front, split_front_matter
+from brain.pages import GENERATED_RE, join_headers, read_page, set_block, set_front, split_front_matter
 from brain.project import Brain, BrainError
 
 BRAIN, FILES, PRIVATE = "brain", "raw", "private"
@@ -154,7 +154,7 @@ class Names:
 
 
 def _read(brain: Brain, rel: str) -> str:
-    return (brain.vault / rel).read_text(encoding="utf-8", errors="replace")
+    return read_page(brain.vault / rel)
 
 
 def _pages(brain: Brain, *, private: bool = True) -> dict[str, str]:
@@ -165,7 +165,7 @@ def _pages(brain: Brain, *, private: bool = True) -> dict[str, str]:
             for p in sorted(base.rglob("*.md")):
                 rel = p.relative_to(brain.vault).as_posix()
                 if not any(part.startswith(".") for part in rel.split("/")):
-                    out[rel] = p.read_text(encoding="utf-8", errors="replace")
+                    out[rel] = read_page(p)
     return out
 
 
@@ -730,7 +730,7 @@ def secure_private(brain: Brain) -> list[str]:
         rel = p.relative_to(brain.vault).as_posix()
         if rel.startswith(PRIVATE + "/") or any(part.startswith(".") for part in rel.split("/")):
             continue
-        front, _ = split_front_matter(p.read_text(encoding="utf-8", errors="replace"))
+        front, _ = split_front_matter(read_page(p))
         if front.get("private") is True:
             mapping[rel] = names.claim(PRIVATE, stem(rel), ".md", [])
     if not mapping:
@@ -1341,7 +1341,7 @@ def _raw_tasks(brain: Brain) -> tuple[list[str], list[str]]:
     all_files = moves._files(brain)
     used = set()
     for page in (f for f in all_files if f.endswith(".md")):
-        text = (brain.vault / page).read_text(encoding="utf-8", errors="replace")
+        text = read_page(brain.vault / page)
         front, _ = split_front_matter(text)
         for key in ("harvested_from", "source_file"):
             if front.get(key):

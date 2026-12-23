@@ -71,14 +71,18 @@ def _update(args) -> int:
             if brain.source(sid):
                 if got.get(sid):
                     raise got[sid]
-                before = {rel for _s, rel, _r in upstream.gone_pages(project.load(args.root), sid)}
-                report = sources.update(brain, sid, new_only=args.new_only, dry_run=args.dry_run,
-                                        downloaded=sid in got)
+                with timing.step("reading the sources"):
+                    before = {rel for _s, rel, _r in upstream.gone_pages(project.load(args.root), sid)}
+                    report = sources.update(brain, sid, new_only=args.new_only, dry_run=args.dry_run,
+                                            downloaded=sid in got)
                 print("\n".join(report.lines()) + (" (dry run)" if args.dry_run else ""))
                 newly_gone += [rel for rel in report.gone_upstream
                                if rel not in before and rel not in report.removed]
             elif brain.connection(sid):
-                if args.dry_run:
+                skipped = None if args.ids else connections.elsewhere(brain.connection(sid))
+                if skipped:
+                    print(skipped)
+                elif args.dry_run:
                     print(f"{sid}: would refresh from AiiDA (dry run)")
                 else:
                     with timing.step("AiiDA"):
@@ -110,7 +114,8 @@ def _ask_unlink(args) -> None:
     """Pages people deleted that other pages still link to: the links become plain text if
     someone at the terminal says so (No by default), else they are listed."""
     from brain import deadlinks
-    gone = deadlinks.deleted(project.load(args.root))
+    with timing.step("pages, links and nodes"):
+        gone = deadlinks.deleted(project.load(args.root))
     if not gone:
         return
     print("\nDeleted pages that are still linked (`brain check` stops the site on them). If you renamed one, "

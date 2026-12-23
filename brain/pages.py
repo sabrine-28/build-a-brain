@@ -7,6 +7,7 @@ import functools
 import hashlib
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import yaml
@@ -175,6 +176,27 @@ def title_for(key: str, label: str = "Home") -> str:
     if key.lower() == HOME:
         return label
     return key.rsplit("/", 1)[-1].replace("-", " ")
+
+
+_read: dict[str, tuple[tuple, bytes, str]] = {}     # file -> (size, times, number), bytes, text
+
+
+def read_page(path: Path, *, raw: bool = False) -> str:
+    """A page's text, opened again only when the file changed: one `brain update` looks at every
+    page many times, and opening files is slow on Windows. `raw`: line endings as they are."""
+    st = path.stat()
+    mark = (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+    held = _read.get(str(path))
+    if held is None or held[0] != mark:
+        now = time.time_ns()
+        data = path.read_bytes()
+        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        held = (mark, data, text)
+        if now - st.st_mtime_ns > 3_000_000_000:   # else it could change again under the same time
+            _read[str(path)] = held
+        else:
+            _read.pop(str(path), None)
+    return held[1].decode("utf-8", errors="replace") if raw else held[2]
 
 
 @functools.lru_cache(maxsize=4096)

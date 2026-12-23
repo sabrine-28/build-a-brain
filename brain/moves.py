@@ -238,12 +238,21 @@ def _vault_rel(brain: Brain, path: str) -> str:
 
 
 def _files(brain: Brain) -> set[str]:
-    out = set()
-    for folder, folders, names in os.walk(brain.vault):
-        folders[:] = [d for d in folders if not d.startswith(".")]
-        at = os.path.relpath(folder, brain.vault).replace(os.sep, "/")
-        out.update(n if at == "." else f"{at}/{n}" for n in names
-                   if not n.startswith(".") and os.path.isfile(os.path.join(folder, n)))
+    out, todo = set(), [("", str(brain.vault))]
+    while todo:          # the folder's own listing says what is a file: none is asked one by one
+        at, folder = todo.pop()
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        for e in entries:
+            if e.name.startswith("."):
+                continue
+            if e.is_dir():
+                if not e.is_symlink():
+                    todo.append((f"{at}{e.name}/", e.path))
+            elif e.is_file():
+                out.add(at + e.name)
     return out
 
 
