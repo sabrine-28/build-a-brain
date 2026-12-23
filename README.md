@@ -474,7 +474,7 @@ Variations:
 | You want | Front matter |
 |---|---|
 | A page in several nodes | `nodes: [Alpha, methods]` |
-| A page in a node and in one below it | `nodes: [Alpha, Alpha-tests]`: it is shown in Alpha-tests only, with one line in the graph, and counts for both |
+| A page in a node and in one below it | `nodes: [Alpha, Alpha-tests]`: it is shown in Alpha-tests only, with one line in the graph (a link in the text or a reviewed connection to Alpha adds no second line; `link:` does), and counts for both |
 | A node under several nodes (e.g. Imaging, under methods and tools) | `node: true` and `nodes: [methods, tools]` |
 | Two pages or nodes connected, neither under the other | `link: [Beta]` in one of them, or `brain link Alpha Beta` |
 | A page in no node yet | leave `nodes:` out: it still shows in the brain, and `brain update` may add `suggested_nodes: [Alpha]` |

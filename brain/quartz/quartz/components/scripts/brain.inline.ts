@@ -173,8 +173,9 @@ function buildFlatGraph(index: Record<string, ContentDetails>, cfg: BrainCfg) {
   const seen = new Map<string, Link>()
   const nodeSlug = new Map<string, string>()
   for (const [slug, d] of Object.entries(index)) if (d.brain?.node) nodeSlug.set(d.brain.node, norm(slug))
-  // A page is joined to the nodes nearest to it only. A link in the text to a node further up (or
-  // from it) is in the details, not a second line; `link:` and reviewed connections are drawn.
+  // A page is joined to the nodes nearest to it only. A link in the text or a reviewed connection
+  // to a node further up (or from it) is in the details, not a second line. Only `link:`, which
+  // asks for a line, always draws one.
   const far = (a: Node, b: Node) =>
     !!infoOf.get(a.id)?.above?.some((s) => norm(s) === b.id) ||
     !!infoOf.get(b.id)?.above?.some((s) => norm(s) === a.id)
@@ -213,7 +214,8 @@ function buildFlatGraph(index: Record<string, ContentDetails>, cfg: BrainCfg) {
   for (const n of nodes) {
     const b = infoOf.get(n.id)
     if (!b) continue
-    for (const r of b.relations) connect(n, byId.get(norm(r.target)), false, true, true)
+    for (const r of b.relations)
+      connect(n, byId.get(norm(r.target)), false, true, r.type === "linked")
     if (showLinks) for (const t of b.links) connect(n, byId.get(norm(t)), false)
     for (const m of b.nodes) connect(n, byId.get(nodeSlug.get(m) ?? ""), false, false)
     for (const p of b.partOf) connect(n, byId.get(nodeSlug.get(p) ?? ""), false, false)
