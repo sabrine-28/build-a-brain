@@ -55,6 +55,8 @@ type BrainCfg = {
   shortcutCount?: number
 }
 
+const HIDE_SUGGESTED = "brain-hide-suggested"
+
 // Rows of links under the search box from this browser's bookmarks and visits (written by
 // the Bookmark component's script): pages people come back to, without searching.
 function renderShortcuts(root: HTMLElement, index: Record<string, ContentDetails>, cfg: BrainCfg) {
@@ -472,7 +474,13 @@ async function setupBrain(root: HTMLElement) {
     hits = new Set<Node>(),
     clusterFocus: string | null = null,
     needsDraw = true,
+    hideSuggested = false,
     anim: ((now: number) => void) | null = null
+  try {
+    hideSuggested = localStorage.getItem(HIDE_SUGGESTED) === "1"
+  } catch {
+    // no storage in this browser: shown
+  }
 
   function resize() {
     const w = wrap.clientWidth,
@@ -701,7 +709,7 @@ async function setupBrain(root: HTMLElement) {
     ctx.globalAlpha = 0.7
     ctx.beginPath()
     for (const l of links) {
-      if (!l.suggested) continue
+      if (!l.suggested || hideSuggested) continue
       ctx.moveTo(l.source.x, l.source.y)
       ctx.lineTo(l.target.x, l.target.y)
     }
@@ -1125,6 +1133,30 @@ async function setupBrain(root: HTMLElement) {
     },
     on,
   )
+
+  // ---------- suggested lines ----------
+  // Shown or hidden, remembered in this browser. Pages keep their places either way.
+  const dashed = root.querySelector<HTMLElement>(".brain-dashed")
+  function markDashed() {
+    if (!dashed) return
+    dashed.hidden = !links.some((l) => l.suggested)
+    dashed.textContent = hideSuggested ? "Show suggested lines" : "Hide suggested lines"
+  }
+  dashed?.addEventListener(
+    "click",
+    () => {
+      hideSuggested = !hideSuggested
+      try {
+        localStorage.setItem(HIDE_SUGGESTED, hideSuggested ? "1" : "0")
+      } catch {
+        // not remembered (private browsing)
+      }
+      markDashed()
+      needsDraw = true
+    },
+    on,
+  )
+  markDashed()
 
   // ---------- search ----------
   function renderResults(q: string, limit = 8) {
