@@ -15,13 +15,17 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
+from brain import project
 from brain.project import Brain, BrainError
 
-SKIP = {"node_modules", "public", "docs", ".quartz-cache", "kb-explorer.json", ".github"}
+PAGE_DATA = "kb-explorer.json"
+SKIP = {"node_modules", "public", "docs", ".quartz-cache", PAGE_DATA, ".github"}
 
 # The brain's own site files (site/ in the brain, or `site_folder:` in brain.yml): its copy
 # of the template files people change, used instead of the template's when they differ.
@@ -123,7 +127,13 @@ def build(brain: Brain, serve: bool = False, port: int = 8080) -> str:
     if serve:
         cmd += ["--serve", "--port", str(port)]
         print(f"Serving at http://localhost:{port} (Ctrl+C to stop)", flush=True)
-    proc = subprocess.run(cmd, cwd=dest)
+    stop = threading.Event()
+    if serve:
+        threading.Thread(target=_follow, args=(brain, dest, port, stop), daemon=True).start()
+    try:
+        proc = subprocess.run(cmd, cwd=dest)
+    finally:
+        stop.set()
     if proc.returncode != 0:
         raise BrainError("Quartz build failed (see above)")
     return f"Site built in {out}"
@@ -357,20 +367,7 @@ def prepare(brain: Brain, src: Path) -> Path:
         config = config.replace('ignorePatterns: ["private"', 'ignorePatterns: [".trash", "private"')
     (dest / "quartz.config.ts").write_text(config, encoding="utf-8", newline="\n")
 
-    layout = (dest / "quartz.layout.ts").read_text(encoding="utf-8")
-    tabs = ",\n".join(f"    {{ label: {json.dumps(t['label'])}, slug: {json.dumps(t['slug'])}, "
-                      f"match: {json.dumps(t['match'])}"
-                      + (f", node: {json.dumps(t['node'])}" if t.get("node") else "") + " }"
-                      for t in tabs_for(brain))
-    layout, n = re.subn(r"tabs:\s*\[.*?\n  \],", f"tabs: [\n{tabs},\n  ],", layout, count=1, flags=re.S)
-    if n != 1:
-        _note("the top-bar tabs")
-    words = [str(w) for w in brain.config.get("search_suggestions") or []]
-    layout, n = re.subn(r"suggestions:\s*\[[^\]]*\]", lambda m: f"suggestions: {json.dumps(words)}",
-                        layout, count=1)
-    if n != 1:
-        _note("the search suggestions")
-    (dest / "quartz.layout.ts").write_text(layout, encoding="utf-8", newline="\n")
+    _fit_layout(brain, dest)
 
     db = structure.database_dir(brain)
     if db != "datasets":
@@ -388,6 +385,31 @@ def prepare(brain: Brain, src: Path) -> Path:
                 _note(f"the Database dashboard's folder ({rel})")
                 continue
             path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+    (dest / PAGE_DATA).write_text(_page_data(brain), encoding="utf-8")
+    return dest
+
+
+def _fit_layout(brain: Brain, dest: Path) -> None:
+    """The top bar's tabs and the search suggestions, in the build folder's layout."""
+    layout = (dest / "quartz.layout.ts").read_text(encoding="utf-8")
+    tabs = ",\n".join(f"    {{ label: {json.dumps(t['label'])}, slug: {json.dumps(t['slug'])}, "
+                      f"match: {json.dumps(t['match'])}"
+                      + (f", node: {json.dumps(t['node'])}" if t.get("node") else "") + " }"
+                      for t in tabs_for(brain))
+    layout, n = re.subn(r"tabs:\s*\[.*?\n  \],", f"tabs: [\n{tabs},\n  ],", layout, count=1, flags=re.S)
+    if n != 1:
+        _note("the top-bar tabs")
+    words = [str(w) for w in brain.config.get("search_suggestions") or []]
+    layout, n = re.subn(r"suggestions:\s*\[[^\]]*\]", lambda m: f"suggestions: {json.dumps(words)}",
+                        layout, count=1)
+    if n != 1:
+        _note("the search suggestions")
+    (dest / "quartz.layout.ts").write_text(layout, encoding="utf-8", newline="\n")
+
+
+def _page_data(brain: Brain) -> str:
+    """What the explorer, breadcrumbs and home graph are drawn from (kb-explorer.json)."""
+    from brain import flat, structure
     labels = {s["folder"]: s.get("label") or s["folder"] for s in brain.sources()}
     rank = {name: i for i, name in enumerate(_top_folders(brain))}
     nodes = structure.head_nodes(brain)
@@ -407,9 +429,67 @@ def prepare(brain: Brain, src: Path) -> Path:
         # The home graph groups pages by head node, in brain.yml's order, named by title.
         labels = {structure.NODES: "Brain", **{structure.node_dir(n["name"]): n["title"] for n in nodes}}
         rank = {structure.node_dir(n["name"]): i for i, n in enumerate(nodes)}
-    (dest / "kb-explorer.json").write_text(json.dumps({"rank": rank, "labels": labels, **data}, indent=1),
-                                           encoding="utf-8")
-    return dest
+    return json.dumps({"rank": rank, "labels": labels, **data}, indent=1)
+
+
+# ------------------------------------------------------------------ while the site is served
+
+
+def _written(brain: Brain) -> dict:
+    """The files the page data comes from, with when each was last written."""
+    files = [brain.root / "brain.yml", brain.root / "knowledge" / "relationships.json", *brain.vault.rglob("*.md")]
+    out = {}
+    for f in files:
+        try:
+            st = f.stat()
+        except OSError:      # deleted or renamed just now
+            continue
+        out[str(f)] = (st.st_mtime_ns, st.st_size)
+    return out
+
+
+def refresh_data(brain: Brain, dest: Path) -> bool:
+    """Write the page data again if it changed. Quartz reads it once per full build, and does
+    a full build (and reloads the browser) when one of its own files changes: the layout."""
+    data = _page_data(brain)
+    path = dest / PAGE_DATA
+    if data == path.read_text(encoding="utf-8"):
+        return False
+    path.write_text(data, encoding="utf-8")
+    _fit_layout(brain, dest)
+    return True
+
+
+def _follow(brain: Brain, dest: Path, port: int, stop: threading.Event, every: float = 1.0) -> None:
+    """While `brain site --serve` runs: nodes, links, page names and brain.yml follow, without a
+    restart. Waits until the files are still, since `brain update` writes many."""
+    while not _answers(port):            # Quartz notices changes once it serves
+        if stop.wait(every):
+            return
+    stop.wait(2 * every)
+    done, before, said = None, None, ""
+    while not stop.wait(every):
+        now = _written(brain)
+        still, before = now == before, now
+        if not still or now == done:
+            continue
+        done = now
+        try:
+            if refresh_data(project.load(brain.root), dest):
+                print("Nodes, links or page names changed: the site follows.", flush=True)
+            said = ""
+        except Exception as exc:         # a page or brain.yml half written: the next save is tried again
+            if str(exc) != said:
+                said = str(exc)
+                print(f"NOTE    the site keeps its nodes as they were: {exc}", flush=True)
+
+
+def _answers(port: int) -> bool:
+    try:
+        with socket.create_connection(("localhost", port), timeout=1):
+            return True
+    except OSError:
+        return False
 
 
 def tabs_for(brain: Brain) -> list[dict]:

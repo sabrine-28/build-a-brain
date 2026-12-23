@@ -155,6 +155,10 @@ seconds. Open `vault/` in Obsidian to write pages in `vault/brain/`; link them w
 Then ask your AI assistant to "update the brain": it gives pages in no node their nodes
 and makes new nodes from groups of connected pages (`AGENTS.md`).
 
+While it runs, the site follows what you change: text, `nodes:`, `link:`, page names and the
+nodes in `brain.yml`. Run `brain update` to also refresh the lists it writes in pages. Restart it
+for a new theme or a change in `site/`.
+
 ### Step 6. Publish it permanently
 
 #### On GitLab: GitLab Pages
