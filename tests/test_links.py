@@ -115,8 +115,7 @@ def test_link_follows_renames_and_deleted_nodes(root):
     assert front(root, "brain/Alone.md")["link"] == ["Progress", "theory"]
 
 
-@pytest.mark.parametrize("two, three", [(["Reader", "Three"], ["Reader"]), (["Reader", "Three"], ["Reader", "Two"]),
-                                        (["Three"], ["Two"])])
+@pytest.mark.parametrize("two, three", [(["Reader", "Three"], ["Reader", "Two"]), (["Three"], ["Two"])])
 def test_nodes_of_the_same_rank_are_linked(root, two, three):
     (root / "vault/brain/Two.md").write_text(page("Two", "2", node=True, nodes=two))
     (root / "vault/brain/Three.md").write_text(page("Three", "3", node=True, nodes=three))
@@ -132,6 +131,21 @@ def test_a_node_below_a_smaller_node_still_nests(root):
     (root / "vault/brain/Two.md").write_text(page("Two", "2", node=True, nodes=["Sample", "theory"]))
     structure.refresh(project.load(root))
     assert site(root)["brain/Two"]["partOf"] == ["Sample", "theory"] and lines(root, "Two") == []
+
+
+def test_a_node_naming_a_node_and_one_below_it_sits_under_the_nearest(root):
+    path = root / "vault/brain/Two.md"
+    path.write_text(page("Two", "2", node=True, nodes=["Reader", "Sample"]))      # Sample is under Reader
+    (root / "vault/brain/Deep.md").write_text(page("Deep", "d", nodes=["Reader", "Sample", "Two"]))
+    structure.refresh(project.load(root))
+    s = site(root)
+    assert s["brain/Two"]["partOf"] == ["Sample"] and s["brain/Two"]["above"] == ["brain/Reader"]
+    assert lines(root, "Two") == [] and s["brain/Deep"]["nodes"] == ["Two"]
+    assert "Two.md" in read(root, "brain/Sample.md") and "Two.md" not in read(root, "brain/Reader.md")
+    assert front(root, "brain/Two.md")["nodes"] == ["Reader", "Sample"]                # as written
+    (root / "vault/brain/Sample.md").unlink()                                          # then the next one up
+    structure.refresh(project.load(root))
+    assert site(root)["brain/Two"]["partOf"] == ["Reader"]
 
 
 def test_nodes_in_a_circle_are_reported(root):

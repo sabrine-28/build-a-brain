@@ -474,7 +474,7 @@ Variations:
 | You want | Front matter |
 |---|---|
 | A page in several nodes | `nodes: [Alpha, methods]` |
-| A page in a node and in one below it | `nodes: [Alpha, Alpha-tests]`: it is shown in Alpha-tests only, with one line in the graph (a link in the text or a reviewed connection to Alpha adds no second line; `link:` does), and counts for both |
+| A page, or a smaller node, in a node and in one below it | `nodes: [Alpha, Alpha-tests]`: it is shown in Alpha-tests only, with one line in the graph (a link in the text or a reviewed connection to Alpha adds no second line; `link:` does), and counts for both |
 | A node under several nodes (e.g. Imaging, under methods and tools) | `node: true` and `nodes: [methods, tools]` |
 | Two pages or nodes connected, neither under the other | `link: [Beta]` in one of them, or `brain link Alpha Beta` |
 | A page in no node yet | leave `nodes:` out: it still shows in the brain, and `brain update` may add `suggested_nodes: [Alpha]` |
@@ -487,7 +487,7 @@ only draws a line: nothing moves, and both pages list the other under **Linked t
 are file names without `.md`.
 
 Nodes of the same rank cannot sit under each other, so `nodes:` links them instead: two head
-nodes, or two nodes under the same node. A page still using `part_of:` (what older versions
+nodes, or two nodes that name each other. If only one names the other, it goes under it. A page still using `part_of:` (what older versions
 used for a node's place) is changed to `nodes:` by `brain update`.
 
 **Pages in no node are normal.** They appear in the brain, with no lines, until they
