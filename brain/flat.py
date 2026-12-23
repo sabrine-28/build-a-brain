@@ -828,12 +828,15 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
         pre += [] if silent else kept
         unsure: set[str] = set()
         pre += follow_renames(brain, unsure)
-        from brain import moves
+        from brain import deadlinks, moves
+        pre += deadlinks.follow_edited_renames(brain)
         pre += moves.follow_redirects(brain)
         pre += drop_deleted_rules(brain, unsure)
         pre += ensure_pages(brain)
         pre += apply_rules(brain)
         pre += drop_deleted_nodes(brain)
+        pre += deadlinks.link_repository_files(brain)
+        pre += deadlinks.unlink_mirrored(brain)
     texts = _pages(brain)
     fronts = {p: split_front_matter(t)[0] for p, t in texts.items()}
     titles = {p: _title(p, t) for p, t in texts.items()}

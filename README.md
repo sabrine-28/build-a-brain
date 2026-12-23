@@ -998,6 +998,12 @@ source are removed. Use it for things nobody edits in the brain, such as a tool'
 Turned on for a source already imported, the next `brain update` brings in what it had kept
 as edited. A node's own page stays the brain's, also then.
 
+`brain update` also repairs links that lead nowhere. In imported pages, links to files of
+the source's repository that were not imported (`../examples/input.toml`) go to the file on
+its website. Links to a page a `mirror: true` source deleted become plain text, and links to
+an imported page renamed and edited in the brain follow it. For a page you deleted yourself
+it asks first (No by default).
+
 Pages are found by where they came from, not by where they are: with `brain move`, or
 moved by hand (in Obsidian), a page keeps its `source` and `source_path` front matter, and
 `brain update` finds it there. Links in refreshed pages point at where the linked pages

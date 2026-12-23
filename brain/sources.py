@@ -141,16 +141,25 @@ def web_url(source: dict, origin: str) -> str | None:
     urls = [str(u) for u in source.get("wiki_urls") or []]
     if urls:
         return urls[0].rstrip("/") + "/" + re.sub(r"\.md$", "", origin, flags=re.I)
-    url = str(source.get("url") or "")
-    m = re.match(r"^(?:https?://|git@)([^/:]+)[/:](.+?)(?:\.git)?/?$", url)
-    if not m or Path(url).expanduser().exists():
-        return None
-    host, repo = m.group(1), m.group(2)
-    branch = source.get("branch") or "HEAD"
     sub = str(source.get("path") or "").strip("/")
-    path = f"{sub}/{origin}" if sub and sub != "." else origin
-    blob = "blob" if "github" in host else "-/blob"
-    return f"https://{host}/{repo}/{blob}/{branch}/{path}"
+    return repo_url(source, f"{sub}/{origin}" if sub and sub != "." else origin)
+
+
+def repo_url(source: dict, path: str, kind: str = "blob") -> str | None:
+    """The address of a file (`blob`) or folder (`tree`) in a source's GitHub or GitLab
+    repository. For a clone on this computer, the repository it was cloned from."""
+    url = str(source.get("url") or "")
+    local = Path(url).expanduser()
+    if local.exists():
+        url = git(local, "remote", "get-url", "origin").stdout.strip() if local.is_dir() and _is_git(local) else ""
+    # a user name or token in the address is left out: the link is published
+    m = re.match(r"^(?:https?://(?:[^/@]+@)?([^/:]+)(?::\d+)?/|ssh://(?:[^/@]+@)?([^/:]+)(?::\d+)?/|git@([^/:]+):)"
+                 r"(.+?)(?:\.git)?/?$", url)
+    if not m:
+        return None
+    host = m.group(1) or m.group(2) or m.group(3)
+    kind = kind if "github" in host else f"-/{kind}"
+    return f"https://{host}/{m.group(4)}/{kind}/{source.get('branch') or 'HEAD'}/{path}"
 
 
 def plan_import(snapshot: Snapshot, source: dict) -> Plan:
