@@ -153,7 +153,11 @@ def load(root: Path | None = None) -> Brain:
     if not isinstance(config, dict):
         raise BrainError(f"{CONFIG} must be a mapping")
     lock_path = root / LOCK
-    lock = json.loads(lock_path.read_text(encoding="utf-8")) if lock_path.is_file() else {}
+    try:
+        lock = json.loads(lock_path.read_text(encoding="utf-8")) if lock_path.is_file() else {}
+    except ValueError as exc:
+        raise BrainError(f"{LOCK} could not be read: {exc}. After a `brain sync` that stopped, run `brain sync` "
+                         f"again: it repairs the file") from exc
     private_path = root / PRIVATE_LOCK
     if private_path.is_file():
         try:

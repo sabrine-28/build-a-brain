@@ -235,8 +235,12 @@ def cmd_push_results(args) -> int:
 
 
 def cmd_sync(args) -> int:
-    brain = project.load(args.root)
+    brain = history.load(project.find_brain(args.root))
     def perform(record):
+        nonlocal brain
+        gitsync.unlock(brain.root)
+        brain = project.load(brain.root)
+
         def committed(commit):
             record["sync_commit"] = commit
             history._save(brain, record)
