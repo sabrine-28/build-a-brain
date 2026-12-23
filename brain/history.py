@@ -149,6 +149,9 @@ def _record(brain, action):
 
 def run(brain, action, callback):
     """Checkpoint one whole command, including partial failures and all sources."""
+    if action != "sync" and git(brain.root, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
+        raise BrainError("a `brain sync` is not finished: run `brain sync` first (it says what is left), "
+                         "or `brain undo` to take it back")
     with _lock(brain):
         record = _record(brain, action)
         try:

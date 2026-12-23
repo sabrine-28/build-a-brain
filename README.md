@@ -972,7 +972,7 @@ there since the last merge is kept beside the host's older copy.
 | `brain connect aiida --repo <url> ...` | The same without a clone: connects, writes the results, commits and pushes |
 | `brain connect aiida --configure --repo <url> --profile P --user "First Last"` | Only saves the connection and remembers the brain on this machine; groups and folders come later with `brain push-results --group` or `--dir` (a workflow tool can call it after submitting runs) |
 | `brain push-results [--repo <url>] [--group G...] [--dir PATH...]` | Refreshes and pushes this machine's AiiDA results to every brain it is connected to (or one), without a clone (e.g. from cron); `--group`/`--dir` share more runs first, by AiiDA group or by the folder they were submitted from |
-| `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again |
+| `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again. `brain.lock` and the sections `brain` writes in pages are joined without asking |
 | `brain check` | Checks that every link and reviewed connection resolves, connections have a type and a reason, and pages have titles. Fails if not; the CI file runs it before building the site |
 | `brain site [--serve]` | Builds the website into `public/`: a top-bar tab per vault folder, the graph home page, the Datasets dashboard |
 | `brain site --theme <name>` | Gives the site an Obsidian community theme (saved in `brain.yml`); `--theme none` removes it. See [Themes](#themes) |
@@ -1204,6 +1204,11 @@ It is called as `collect(settings, share)`, where `share` lists `group:<label>` 
 in a `columns` list (key, name, unit, group, num, dp, def). Where several installed
 packages offer one, pick it with `exporter: my_package.export:collect` on the connection in
 `brain.yml`.
+
+`brain sync` only asks about what people wrote. It joins `brain.lock` itself, keeps this
+computer's version of the sections `brain` writes in pages (the next `brain update` writes
+them again), and a page one person deleted stays deleted if the other changed only those
+sections. If the other changed its text, it is listed and you choose.
 
 When `brain sync` meets a conflict in the AiiDA results files, it keeps the remote's
 copy without asking: they are written again from AiiDA at the next `brain update` or
