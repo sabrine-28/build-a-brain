@@ -519,7 +519,7 @@ pages have titles; CI runs it before building the site, so a broken brain is not
 |---|---|
 | You rename a page by hand (in Obsidian or the file explorer), then run `brain update` | Links to it in every page, its record in `brain.lock` (so updates from its source still reach it), reviewed connections, and a redirect from the old name. `brain update` recognises the page by its text; a page renamed and edited in the same go looks like a new page, and links to its old name need fixing by hand |
 | You rename a node's page by hand, a head node's included | All of the above, plus every page's `nodes:` and `part_of:`, the head node's name in `brain.yml`, and `node:`/`place:` rules |
-| You delete a node's page | The next `brain update` takes the node out of its pages' `nodes:` and `part_of:`; they keep their other nodes, or get suggestions |
+| You delete a node's page | The next `brain update` takes the node out of its pages' `nodes:` and `part_of:`, and out of the sources' `place:` and `node:` in `brain.yml` (a head node: remove it from `head_nodes:` too); they keep their other nodes, or get suggestions |
 | The source renames a page | The brain's copy follows (no duplicate); it keeps its name and nodes here |
 | The source deletes a page | It is kept and listed; `brain update` asks whether to remove it (No by default) |
 
@@ -926,6 +926,7 @@ shared, run `brain sync` in both first.
 |---|---|
 | The same page | Kept once, in the nodes of both |
 | Different pages with one name | Both kept: the incoming one becomes `<name>-<its brain>`, and links to it follow |
+| A page deleted in the host, unchanged in the other | Stays deleted; listed |
 | A node with the same name | One node with the pages of both. If both node pages say something, the incoming text becomes a page in the node |
 | The same wiki or repository | One source, its pages kept once; a copy edited in the incoming brain is kept beside the host's |
 | AiiDA results of the same person | Joined, run by run, and the groups shared from both; results from two AiiDA profiles are kept as two files |
@@ -994,6 +995,8 @@ there since the last merge is kept beside the host's older copy.
 A source with `mirror: true` in `brain.yml` (or `brain add --mirror`) always follows the
 source: changes overwrite the brain's copy even if it was edited, and pages deleted in the
 source are removed. Use it for things nobody edits in the brain, such as a tool's docs.
+Turned on for a source already imported, the next `brain update` brings in what it had kept
+as edited. A node's own page stays the brain's, also then.
 
 Pages are found by where they came from, not by where they are: with `brain move`, or
 moved by hand (in Obsidian), a page keeps its `source` and `source_path` front matter, and

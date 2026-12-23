@@ -573,3 +573,232 @@ def test_the_database_page(one, two, tmp_path):
     save(bare)
     merge.merge(str(bare), str(two), str(bare))
     assert "Ask Bo" in read(bare, "database/index.md") and check(project.load(bare))[0] == []
+
+
+# ------------------------------------------------------------------ Windows
+
+
+def windows(folder):
+    """Its text files as git checks them out on Windows."""
+    for f in [*(folder / "vault").rglob("*.md"), *(folder / "knowledge").rglob("*")]:
+        if f.is_file():
+            f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+
+
+def pages(folder):
+    return {f.name: f.read_bytes().replace(b"\r\n", b"\n").decode() for f in (folder / "vault/brain").glob("*.md")}
+
+
+@pytest.mark.parametrize("which", [("two",), ("one", "two")])
+def test_windows_line_endings_change_nothing(one, two, tmp_path, which):
+    for name in ("one", "two"):
+        shutil.copytree(tmp_path / name, tmp_path / "win" / name)
+        if name in which:
+            windows(tmp_path / "win" / name)
+    merge.merge(str(one), str(two), str(one))
+    win = tmp_path / "win/one"
+    merge.merge(str(win), str(tmp_path / "win/two"), str(win))
+    assert pages(win) == pages(one)
+    assert all(text.count("\n---\n") <= 1 for text in pages(win).values())
+    merged_ok(win)
+
+
+def test_an_import_checked_out_on_windows_is_not_edited(tmp_path):
+    wiki = make_wiki(tmp_path / "w.wiki", {"Home.md": "Home.\n", "Setup.md": "Old.\n"})
+    b = make(tmp_path / "b", "B", {"work": "all"}, {})
+    sources.add(project.load(b), str(wiki), node="work")
+    structure.refresh(project.load(b))
+    windows(b)
+    (wiki / "Setup.md").write_text("New.\n")
+    git(wiki, "commit", "-qam", "new")
+    report = sources.update(project.load(b), "w-wiki")
+    assert report.kept_edited == [] and "brain/Setup.md" in report.refreshed
+    assert front(b, "brain/Setup.md")["nodes"] == ["work"] and "New." in read(b, "brain/Setup.md")
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_update_repairs_pages_given_a_second_header(one, end):
+    head = '---\ntitle: Toolkit\nsource: w\nnode: true\npart_of: [software]\nnodes: [materials]\n---\n\nWhat it does.\n'
+    rule = "---\ntitle: Rule\nnodes: [software]\n---\n\n---\n\nA line above, not a header.\n\n---\n\nMore.\n"
+    (one / "vault/brain/toolkit.md").write_bytes(("---\n\nnode: true\nnodes: [software]\n---\n\n" + head.replace("\n", end)).encode())
+    (one / "vault/brain/Rule.md").write_text(rule)
+    out = "\n".join(structure.refresh(project.load(one)))
+    assert "1 pages had two headers" in out and "vault/brain/toolkit.md" in out
+    text = read(one, "brain/toolkit.md")
+    got = front(one, "brain/toolkit.md")
+    assert text.count("---\n") == 2 and text.count("node: true") == 1 and "What it does." in text
+    assert (got["title"], got["source"], got["part_of"], got["nodes"]) == ("Toolkit", "w", ["software"], ["materials", "software"])
+    assert "\n---\n\nA line above, not a header.\n\n---\n" in read(one, "brain/Rule.md")
+    assert "two headers" not in "\n".join(structure.refresh(project.load(one)))
+
+
+def test_turning_mirror_on_brings_in_what_was_kept(tmp_path):
+    wiki = make_wiki(tmp_path / "w.wiki", {"Home.md": "Home.\n", "Setup.md": "Old.\n", "Gone.md": "Gone.\n", "Tool.md": "Tool.\n"})
+    b = make(tmp_path / "b", "B", {"work": "all"}, {})
+    sources.add(project.load(b), str(wiki), node="work")
+    structure.refresh(project.load(b))
+    for name in ("Setup", "Gone"):
+        path = b / f"vault/brain/{name}.md"
+        path.write_text(path.read_text() + "\nMine.\n")
+    path = b / "vault/brain/Tool.md"
+    path.write_text(set_front(path.read_text(), node=True, part_of=["work"], nodes=None))
+    (wiki / "Setup.md").write_text("New.\n")
+    (wiki / "Tool.md").write_text("New tool.\n")
+    (wiki / "Gone.md").unlink()
+    git(wiki, "commit", "-qam", "new")
+    assert sources.update(project.load(b), "w-wiki").kept_edited == ["brain/Setup.md"]
+    assert sources.update(project.load(b), "w-wiki").refreshed == []         # nothing new in the source
+    brain = project.load(b)
+    brain.source("w-wiki")["mirror"] = True
+    brain.save_config()
+    report = sources.update(project.load(b), "w-wiki")
+    assert report.refreshed == ["brain/Setup.md"] and report.removed == ["brain/Gone.md"]
+    assert "New." in read(b, "brain/Setup.md") and "Mine." not in read(b, "brain/Setup.md")
+    assert front(b, "brain/Setup.md")["nodes"] == ["work"]
+    assert "New tool." not in read(b, "brain/Tool.md")                       # a node's page: the brain's own
+    assert "up to date" in "\n".join(sources.update(project.load(b), "w-wiki").lines())
+
+
+# ------------------------------------------------------------------ pages deleted in the host
+
+
+@pytest.fixture
+def fork(tmp_path):
+    """A brain and a copy of it, both with an imported wiki."""
+    wiki = make_wiki(tmp_path / "w.wiki", {"Home.md": "Home.\n", "Setup.md": "Setup text.\n", "Use.md": "Use text.\n"})
+    a = make(tmp_path / "a", "A", {"work": "all"}, {
+        "brain/Own.md": page("Own", "Own words.", nodes=["work"]),
+        "brain/Links.md": page("Links", "See [own](brain/Own.md).", nodes=["work"])})
+    sources.add(project.load(a), str(wiki), node="work")
+    structure.refresh(project.load(a))
+    save(a)
+    shutil.copytree(a, tmp_path / "b")
+    return a, tmp_path / "b"
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_pages_deleted_in_the_host_stay_deleted(fork, committed):
+    a, b = fork
+    windows(b)
+    for n in ("Own", "Setup"):
+        (a / f"vault/brain/{n}.md").unlink()
+    if committed:
+        save(a)
+    out = "\n".join(merge.merge(str(a), str(b), str(a)))
+    assert not (a / "vault/brain/Own.md").exists() and not (a / "vault/brain/Setup.md").exists()
+    assert "2 pages were deleted in" in out and "brain/Own.md" in out and "brain/Setup.md" in out
+
+
+def test_a_deleted_page_that_was_changed_in_the_other_brain_comes(fork):
+    a, b = fork
+    for n in ("Own", "Setup"):
+        (a / f"vault/brain/{n}.md").unlink()
+        path = b / f"vault/brain/{n}.md"
+        path.write_text(path.read_text().replace("Own words.", "Better words.").replace("Setup text.", "Better text."))
+    save(a)
+    merge.merge(str(a), str(b), str(a))
+    assert "Better words." in read(a, "brain/Own.md") and "Better text." in read(a, "brain/Setup.md")
+
+
+def test_a_page_renamed_in_the_host_does_not_come_back(fork):
+    a, b = fork
+    (a / "vault/brain/Setup.md").rename(a / "vault/brain/Installing.md")       # an import, by its front matter
+    (a / "vault/brain/Own.md").rename(a / "vault/brain/Ours.md")
+    structure.refresh(project.load(a))                                         # follows the second
+    save(a)
+    (b / "vault/brain/New.md").write_text(page("New", "See [own](brain/Own.md) and [setup](brain/Setup.md).", nodes=["work"]))
+    out = "\n".join(merge.merge(str(a), str(b), str(a)))
+    assert "were deleted in" not in out
+    assert not (a / "vault/brain/Setup.md").exists() and not (a / "vault/brain/Own.md").exists()
+    assert "(brain/Ours.md)" in read(a, "brain/New.md") and "(brain/Installing.md)" in read(a, "brain/New.md")
+    assert check(project.load(a))[0] == []
+
+
+# ------------------------------------------------------------------ nodes removed after a merge
+
+
+def edit_config(root, change):
+    brain = project.load(root)
+    change(brain.config)
+    brain.save_config()
+
+
+def update(root):
+    out = []
+    for s in project.load(root).sources():
+        out += sources.update(project.load(root), s["id"]).lines()
+    return "\n".join(out + structure.refresh(project.load(root)))
+
+
+@pytest.fixture
+def ruled(tmp_path):
+    """A brain merged with one whose imported wiki is filed into nodes by `place` and `node`."""
+    wiki = make_wiki(tmp_path / "w.wiki", {"Setup.md": "Setup text.\n", "Use.md": "Use text.\n", "Other.md": "Other text.\n"})
+    a = make(tmp_path / "a", "A", {"work": "all"}, {})
+    b = make(tmp_path / "b", "B", {"junk": "unwanted", "tools": "t"}, {"brain/In.md": page("In", "Inside.", nodes=["junk"])})
+    sources.add(project.load(b), str(wiki), node="junk")
+    edit_config(b, lambda c: c["sources"][0].update(place={"Setup": "junk/deep", "Use": "tools/one"}))
+    structure.refresh(project.load(b))
+    for root in (a, b):
+        save(root)
+    merge.merge(str(a), str(b), str(a))
+    save(a)
+    return a, b
+
+
+def remove_junk(a):
+    edit_config(a, lambda c: c.update(head_nodes=[n for n in c["head_nodes"] if structure.parse_node(n)["name"] != "junk"]))
+    (a / "vault/brain/junk.md").unlink()
+
+
+def test_a_deleted_node_does_not_come_back(ruled):
+    a, b = ruled
+    remove_junk(a)
+    out = update(a)
+    assert "junk" in out and "brain.yml" in out
+    for _ in range(3):
+        assert not (a / "vault/brain/junk.md").exists()
+        source = project.load(a).sources()[0]
+        assert source["place"] == {"Setup": "deep", "Use": "tools/one"} and "node" not in source
+        assert front(a, "brain/Setup.md")["nodes"] == ["deep"]
+        assert "junk" not in str([front(a, f"brain/{n}.md") for n in ("In", "Other", "deep")])
+        update(a)
+    save(a)
+    merge.merge(str(a), str(b), str(a))                      # nor with the next merge
+    update(a)
+    assert not (a / "vault/brain/junk.md").exists()
+    assert "junk" not in [n["name"] for n in structure.head_nodes(project.load(a))]
+    assert "junk" not in str(front(a, "brain/In.md"))
+
+
+def test_a_deleted_node_leaves_its_pages_in_the_node_above(ruled):
+    a, _ = ruled
+    (a / "vault/brain/one.md").unlink()
+    update(a)
+    update(a)
+    assert not (a / "vault/brain/one.md").exists()
+    assert front(a, "brain/Use.md")["nodes"] == ["tools"]
+
+
+def test_a_node_still_in_head_nodes_says_why_it_is_back(ruled):
+    a, _ = ruled
+    (a / "vault/brain/junk.md").unlink()
+    out = update(a)
+    assert (a / "vault/brain/junk.md").exists() and "head_nodes" in out
+
+
+@pytest.mark.parametrize("retitle", [False, True])
+def test_empty_nodes_renamed_together(ruled, retitle):
+    a, _ = ruled
+    for old, new in (("deep", "deeper"), ("one", "first")):
+        path = a / f"vault/brain/{new}.md"
+        (a / f"vault/brain/{old}.md").rename(path)
+        if retitle:
+            path.write_text(set_front(path.read_text(), title=new))
+    out = update(a)
+    if retitle:                                               # nothing tells which is which
+        assert "deep" in out and "one at a time" in out
+        assert front(a, "brain/Setup.md")["nodes"] == ["deep"] and front(a, "brain/Use.md")["nodes"] == ["one"]
+    else:
+        assert not (a / "vault/brain/deep.md").exists() and not (a / "vault/brain/one.md").exists()
+        assert front(a, "brain/Setup.md")["nodes"] == ["deeper"] and front(a, "brain/Use.md")["nodes"] == ["first"]

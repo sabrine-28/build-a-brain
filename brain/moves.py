@@ -405,8 +405,8 @@ def _rename_nodes(brain: Brain, renamed: dict[str, str]) -> list[str]:
         if source.get("node") in renamed:
             source["node"] = renamed[source["node"]]
         for pattern, to in list((source.get("place") or {}).items()):
-            parts = str(to).strip("/").split("/")
-            source["place"][pattern] = "/".join(renamed.get(p, p) for p in parts)
+            new = ["/".join(renamed.get(p, p) for p in str(t).strip("/").split("/")) for t in flat.as_list(to)]
+            source["place"][pattern] = new if isinstance(to, list) else "/".join(new)
     brain.save_config()
     for key in ("suggested", "rejected"):
         for page, names in (brain.lock.get(key) or {}).items():

@@ -43,7 +43,7 @@ from collections import Counter, defaultdict
 
 from brain import relevance
 from brain.links import find_targets, is_external, split_anchor
-from brain.pages import GENERATED_RE, set_block, set_front, split_front_matter
+from brain.pages import GENERATED_RE, join_headers, set_block, set_front, split_front_matter
 from brain.project import Brain, BrainError
 
 BRAIN, FILES, PRIVATE = "brain", "raw", "private"
@@ -549,11 +549,13 @@ def _fingerprint(text: str) -> str:
     return hashlib.sha256(re.sub(r"\s+", " ", body).strip().encode("utf-8")).hexdigest()[:16]
 
 
-def follow_renames(brain: Brain) -> list[str]:
+def follow_renames(brain: Brain, unsure: set[str] | None = None) -> list[str]:
     """Pages renamed by hand (in Obsidian or the file explorer): a page that is gone, whose
     text is now under another name, was renamed. Links to it, its record in brain.lock,
     reviewed connections and, for a node, every page's nodes and brain.yml follow, as with
-    any move. brain.lock keeps each page's fingerprint from the last update."""
+    any move. brain.lock keeps each page's fingerprint from the last update. Pages with the
+    same text (empty nodes) renamed together are told apart by a title that is still the old
+    name; `unsure` gets the old paths of those that cannot be."""
     from brain import moves
     texts = _pages(brain)
     now = {p: _fingerprint(t) for p, t in texts.items()}
@@ -568,6 +570,16 @@ def follow_renames(brain: Brain) -> list[str]:
         cands = [p for p in by_print.get(f, []) if p not in mapping.values()]
         if len(cands) == 1 and len([o for o, g in gone.items() if g == f]) == 1:
             mapping[old] = cands[0]
+    for old, f in gone.items():
+        if old in mapping:
+            continue
+        cands = [p for p in by_print.get(f, []) if p not in mapping.values()]
+        named = [p for p in cands if _title(p, texts[p]).lower() == stem(old).lower()]
+        if len(named) == 1:
+            mapping[old] = named[0]
+    if unsure is not None:
+        left = {f for f, ps in by_print.items() if any(p not in mapping.values() for p in ps)}
+        unsure |= {old for old, f in gone.items() if old not in mapping and f in left}
     out = []
     if mapping:
         out.append(f"{len(mapping)} pages renamed by hand: " + ", ".join(f"{stem(o)} -> {stem(n)}"
@@ -579,6 +591,18 @@ def follow_renames(brain: Brain) -> list[str]:
 
 
 # ------------------------------------------------------------------ private notes
+
+
+def repair_headers(brain: Brain) -> list[str]:
+    """Pages an earlier version gave a second front matter (on Windows), with one again."""
+    fixed = []
+    for p, text in _pages(brain).items():
+        new = join_headers(text)
+        if new != text:
+            (brain.vault / p).write_text(new, encoding="utf-8", newline="\n")
+            fixed.append(p)
+    return [f"{len(fixed)} pages had two headers, joined into one: "
+            + ", ".join(f"vault/{p}" for p in fixed)] if fixed else []
 
 
 def secure_private(brain: Brain) -> list[str]:
@@ -717,6 +741,52 @@ def apply_rules(brain: Brain) -> list[str]:
     return [f"{changed} pages given nodes by brain.yml (`place`, `node`)"] if changed else []
 
 
+def drop_deleted_rules(brain: Brain, unsure: set[str] = frozenset()) -> list[str]:
+    """A node whose page was deleted is also taken out of the sources' `place` and `node` in
+    brain.yml, which would make its page again: what they filed there goes to the node above
+    it in the rule, if any. A node under `head_nodes` is only removed there, by hand; one
+    whose page may have been renamed (`unsure`, see `follow_renames`) stays."""
+    from brain import structure
+    heads = {n["name"] for n in structure.head_nodes(brain)}
+    gone = {n for n in brain.lock.get("nodes") or [] if not (brain.vault / node_path(n)).exists()}
+    out = [f"node {n}: its page was deleted, but it is still under `head_nodes` in brain.yml, so the page is "
+           f"written again: take it out there too" for n in sorted(gone & heads)]
+    gone -= heads
+    changed = set()
+
+    def without(target) -> str:
+        parts = [p for p in str(target).strip("/").split("/") if p]
+        changed.update(gone & set(parts))
+        return "/".join(p for p in parts if p not in gone)
+    named = {p for s in brain.sources() for to in [*(s.get("place") or {}).values(), s.get("node")]
+             for t in as_list(to) for p in str(t).strip("/").split("/")}
+    maybe = sorted(n for n in gone & named if node_path(n) in unsure)
+    if maybe:
+        out.append(f"node{'s' if len(maybe) > 1 else ''} {', '.join(maybe)}: renamed or deleted? Several pages with "
+                   f"the same text changed name, so the old page is written again: rename or delete one at a "
+                   f"time, with a `brain update` after each")
+        gone -= set(maybe)
+    if not gone & named:
+        return out
+    for source in brain.config.get("sources") or []:
+        place = source.get("place") or {}
+        for pattern, to in list(place.items()):
+            left = list(dict.fromkeys(t for t in map(without, as_list(to)) if t and t != structure.NODES))
+            if left == [str(t).strip("/") for t in as_list(to)]:
+                continue
+            if left:
+                place[pattern] = left if isinstance(to, list) else left[0]
+            else:
+                place.pop(pattern)
+        if "place" in source and not place:
+            source.pop("place")
+        if source.get("node") in gone:
+            changed.add(source.pop("node"))
+    brain.save_config()
+    return out + [f"node{'s' if len(changed) > 1 else ''} {', '.join(sorted(changed))} deleted: taken out of the "
+                  f"sources' `place` and `node` in brain.yml"]
+
+
 def drop_deleted_nodes(brain: Brain) -> list[str]:
     """A node whose page was deleted (by hand, `brain prune`, or its source with `mirror`)
     is taken out of every page's `nodes`, `suggested_nodes` and `part_of`: its pages stay,
@@ -751,13 +821,16 @@ def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> lis
     pre = []
     if not dry_run:
         pre += structure.apply_paths(brain)
+        pre += repair_headers(brain)
         pre += secure_private(brain)
         from brain import licences
         kept, unreadable = licences.keep_private(brain)   # published, not open access: private
         pre += [] if silent else kept
-        pre += follow_renames(brain)
+        unsure: set[str] = set()
+        pre += follow_renames(brain, unsure)
         from brain import moves
         pre += moves.follow_redirects(brain)
+        pre += drop_deleted_rules(brain, unsure)
         pre += ensure_pages(brain)
         pre += apply_rules(brain)
         pre += drop_deleted_nodes(brain)

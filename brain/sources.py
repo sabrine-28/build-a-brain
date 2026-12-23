@@ -569,7 +569,7 @@ class UpdateReport:
     kept_node: list[str] = field(default_factory=list)    # a node's page: never overwritten by its source
 
     def lines(self) -> list[str]:
-        if self.old == self.new and not (self.added or self.refreshed or self.found_moved or self.renamed
+        if self.old == self.new and not (self.added or self.refreshed or self.found_moved or self.renamed or self.removed
                                          or self.excluded or self.kept_excluded):
             return [f"{self.sid}: up to date ({short(self.new)})"]
         out = [f"{self.sid}: {short(self.old)} -> {short(self.new)}"]
@@ -620,7 +620,9 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
     snapshot = fetch(brain, source)
     report.new = snapshot.commit
     exclude_now = sorted(str(e) for e in source.get("exclude") or [])
-    if snapshot.commit == state.get("commit") and state.get("exclude") == exclude_now:
+    # `mirror` turned on since: what was kept because it was edited here follows the source now
+    if snapshot.commit == state.get("commit") and state.get("exclude") == exclude_now \
+            and (not mirror or state.get("mirror")):
         if report.found_moved and not dry_run:
             brain.save_lock()
         return report
@@ -746,6 +748,10 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         state["commit"] = snapshot.commit
         state["imported"] = dt.date.today().isoformat()
         state["exclude"] = exclude_now
+        if mirror:
+            state["mirror"] = True
+        else:
+            state.pop("mirror", None)
     brain.save_lock()
     if rename_moves:
         moves.apply_moves(brain, rename_moves)
